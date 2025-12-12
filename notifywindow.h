@@ -1,0 +1,39 @@
+#ifndef NOTIFYWINDOW_H
+#define NOTIFYWINDOW_H
+
+#include <QMainWindow>
+#include <QPropertyAnimation>
+#include <QTimer>
+#include <QMenu>
+
+#include "mediasession.h"
+
+QT_BEGIN_NAMESPACE
+namespace Ui {
+class NotifyWindow;
+}
+QT_END_NAMESPACE
+
+class NotifyWindow : public QMainWindow
+{
+    Q_OBJECT
+
+public:
+    NotifyWindow(QWidget *parent = nullptr);
+    ~NotifyWindow();
+
+protected:
+    void showEvent(QShowEvent *e) override;
+    void hideEvent(QHideEvent *e) override;
+
+private:
+    Ui::NotifyWindow *ui;
+
+    QPropertyAnimation *m_pa_appear, *m_pa_hide;
+
+    QTimer *m_updateTimer;
+    QMenu *m_trayMenu;
+
+    MediaSession *m_mediaSession;
+};
+#endif // NOTIFYWINDOW_H
