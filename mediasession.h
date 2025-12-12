@@ -3,14 +3,8 @@
 
 #include <QObject>
 #include <QString>
-#include <eventtoken.h>
-
-// 前向声明Windows接口
-// struct IGlobalSystemMediaTransportControlsSessionManager;
-// struct IGlobalSystemMediaTransportControlsSession;
-// struct IGlobalSystemMediaTransportControlsSessionMediaProperties;
-// struct IGlobalSystemMediaTransportControlsSessionPlaybackInfo;
-// struct IGlobalSystemMediaTransportControlsSessionTimelineProperties;
+#include <winrt/Windows.Media.Control.h>
+#include <winrt/Windows.Foundation.h>
 
 // 简化的媒体信息结构
 struct MediaInfo {
@@ -19,7 +13,7 @@ struct MediaInfo {
     QString album;
     qint64 position = 0;    // 毫秒
     qint64 duration = 0;    // 毫秒
-    QString thumbnailUrl;
+    QPixmap thumbnail;
 
     bool isEmpty() const {
         return title.isEmpty() && artist.isEmpty() && album.isEmpty();
@@ -80,24 +74,21 @@ signals:
     void sessionActiveChanged(bool active);
 
 private:
-    // COM接口指针
-    void* m_sessionManager = nullptr;    // IGlobalSystemMediaTransportControlsSessionManager*
-    void* m_currentSession = nullptr;     // IGlobalSystemMediaTransportControlsSession*
+    // WinRT对象
+    winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager m_sessionManager{ nullptr };
+    winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession m_currentSession{ nullptr };
 
     // 当前状态
     MediaInfo m_currentInfo;
     PlaybackStatus m_currentStatus = PlaybackStatus::Stopped;
 
-    // 事件回调的Cookie
-    EventRegistrationToken m_sessionChangedCookie = { 0 };
-    EventRegistrationToken m_mediaPropsCookie = { 0 };
-    EventRegistrationToken m_playbackInfoCookie = { 0 };
-    EventRegistrationToken m_timelineCookie = { 0 };
+    // 事件令牌
+    winrt::event_token m_sessionChangedToken;
+    winrt::event_token m_mediaPropsToken;
+    winrt::event_token m_playbackInfoToken;
+    winrt::event_token m_timelineToken;
 
     // 私有实现方法
-    bool initializeCom();
-    void cleanupCom();
-
     void updateCurrentSession();
     void cleanupCurrentSession();
 
@@ -108,24 +99,14 @@ private:
     void fetchPlaybackStatus();
     void fetchTimelineProperties();
 
-    // 从异步操作获取结果
-    void processMediaPropertiesAsync(void* asyncOp);
-    void processMediaPropertiesResult(void* mediaProperties);
-
     // 事件处理函数
-    static void __stdcall onSessionChanged(void* sender, void* args, void* context);
-    static void __stdcall onMediaPropertiesChanged(void* sender, void* args, void* context);
-    static void __stdcall onPlaybackInfoChanged(void* sender, void* args, void* context);
-    static void __stdcall onTimelinePropertiesChanged(void* sender, void* args, void* context);
-
-    // 实例方法处理事件
     void handleSessionChanged();
     void handleMediaPropertiesChanged();
     void handlePlaybackInfoChanged();
     void handleTimelinePropertiesChanged();
 
     // 工具函数
-    QString hStringToString(void* hstring) const;
+    QString hStringToString(const winrt::hstring& hstr) const;
     qint64 timeSpanToMilliseconds(long long duration) const;
 
     // 禁止复制

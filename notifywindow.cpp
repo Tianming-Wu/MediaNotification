@@ -49,10 +49,13 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     connect(m_mediaSession, &MediaSession::sessionActiveChanged, this, &NotifyWindow::onSessionActiveChanged);
 
 
-    MediaInfo info = m_mediaSession->currentMediaInfo();
-    PlaybackStatus status = m_mediaSession->playbackStatus();
+    // MediaInfo info = m_mediaSession->currentMediaInfo();
+    // PlaybackStatus status = m_mediaSession->playbackStatus();
 
-    ui->lbName->setText(info.title);
+    // ui->lbName->setText(info.title);
+
+    // 触发一次主动刷新，尽快获取异步媒体属性
+    m_mediaSession->refresh();
 }
 
 NotifyWindow::~NotifyWindow()
@@ -62,22 +65,26 @@ NotifyWindow::~NotifyWindow()
 
 void NotifyWindow::onMediaInfoChanged(const MediaInfo &info)
 {
-
+    // 更新标题、艺术家、专辑等
+    ui->lbName->setText(info.title);
+    // 若有其它标签（如艺术家/专辑），可在此设置，例如：
+    // ui->lbArtist->setText(info.artist);
+    // ui->lbAlbum->setText(info.album);
 }
 
 void NotifyWindow::onPlaybackStatusChanged(PlaybackStatus status)
 {
-
+    // 可根据状态显示/隐藏或更新状态图标
 }
 
 void NotifyWindow::onPositionChanged(qint64 position)
 {
-
+    // 可在此更新进度条/时间标签
 }
 
 void NotifyWindow::onSessionActiveChanged(bool active)
 {
-
+    // 可根据会话激活与否调整显示
 }
 
 void NotifyWindow::showEvent(QShowEvent *e)

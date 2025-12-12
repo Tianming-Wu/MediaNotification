@@ -9,8 +9,8 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets LinguistTools)
-find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets LinguistTools)
+find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets LinguistTools Concurrent)
+find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets LinguistTools Concurrent)
 
 set(TS_FILES MediaNotification_zh_CN.ts)
 
@@ -51,43 +51,27 @@ else()
     qt5_create_translation(QM_FILES ${CMAKE_SOURCE_DIR} ${TS_FILES})
 endif()
 
-target_link_libraries(MediaNotification PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
+target_link_libraries(MediaNotification PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Concurrent)
 target_link_libraries(MediaNotification PRIVATE Qt6::Core)
 
-# Qt for iOS sets MACOSX_BUNDLE_GUI_IDENTIFIER automatically since Qt 6.1.
-# If you are developing for iOS or macOS you should consider setting an
-# explicit, fixed bundle identifier manually though.
-if(${QT_VERSION} VERSION_LESS 6.1.0)
-  set(BUNDLE_ID_OPTION MACOSX_BUNDLE_GUI_IDENTIFIER com.example.MediaNotification)
-endif()
-set_target_properties(MediaNotification PROPERTIES
-    ${BUNDLE_ID_OPTION}
-    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
-    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
-    MACOSX_BUNDLE TRUE
-    WIN32_EXECUTABLE TRUE
-)
-
-# 1. 添加Windows SDK头文件路径（放在target_link_libraries之前）
+# Windows Runtime (WinRT) 支持
 if(WIN32)
-    # 获取Windows SDK路径
-    get_filename_component(WINDOWS_SDK_DIR "$ENV{WindowsSdkDir}" ABSOLUTE)
-
     # 添加Windows Runtime支持
-    target_compile_options(${PROJECT_NAME} PRIVATE
-        "/permissive-"  # 严格的C++标准遵从
-        "/Zc:twoPhase"  # 两阶段名称查找
-        "/bigobj"       # 支持更多代码
+    target_compile_options(MediaNotification PRIVATE
+        "/permissive-"      # 严格的C++标准遵从
+        "/Zc:twoPhase"      # 两阶段名称查找
+        "/bigobj"           # 支持更多代码
+        "/std:c++latest"    # 使用最新C++标准以支持WinRT
     )
 
-    # 关键：链接必要的Windows Runtime库
-    target_link_libraries(${PROJECT_NAME} PRIVATE
+    # 链接必要的Windows Runtime库
+    target_link_libraries(MediaNotification PRIVATE
         WindowsApp.lib      # Windows应用支持
         runtimeobject.lib   # Windows Runtime对象支持
     )
 
     # 设置Windows特性宏
-    target_compile_definitions(${PROJECT_NAME} PRIVATE
+    target_compile_definitions(MediaNotification PRIVATE
         WIN32_LEAN_AND_MEAN
         NOMINMAX
         UNICODE
@@ -97,9 +81,9 @@ if(WIN32)
         NTDDI_VERSION=0x0A000000  # Windows 10
     )
 
-    # 如果使用MSVC编译器
+    # MSVC特定选项
     if(MSVC)
-        target_compile_options(${PROJECT_NAME} PRIVATE
+        target_compile_options(MediaNotification PRIVATE
             /EHsc           # C++异常处理
             /Zc:wchar_t     # wchar_t是内置类型
             /Zc:inline      # 移除未引用函数

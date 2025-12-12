@@ -6,7 +6,7 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>340</width>
+    <width>345</width>
     <height>140</height>
    </rect>
   </property>
@@ -20,23 +20,13 @@
 }</string>
   </property>
   <widget class="QWidget" name="centralwidget">
-   <widget class="QGraphicsView" name="thumbImg">
-    <property name="geometry">
-     <rect>
-      <x>10</x>
-      <y>10</y>
-      <width>121</width>
-      <height>121</height>
-     </rect>
-    </property>
-   </widget>
    <widget class="QLabel" name="lbName">
     <property name="geometry">
      <rect>
-      <x>200</x>
-      <y>20</y>
-      <width>54</width>
-      <height>16</height>
+      <x>143</x>
+      <y>15</y>
+      <width>191</width>
+      <height>21</height>
      </rect>
     </property>
     <property name="text">
@@ -60,6 +50,19 @@
     </property>
     <property name="alignment">
      <set>Qt::AlignmentFlag::AlignCenter</set>
+    </property>
+   </widget>
+   <widget class="QLabel" name="lbImage">
+    <property name="geometry">
+     <rect>
+      <x>10</x>
+      <y>10</y>
+      <width>121</width>
+      <height>121</height>
+     </rect>
+    </property>
+    <property name="text">
+     <string/>
     </property>
    </widget>
   </widget>
