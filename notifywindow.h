@@ -31,6 +31,12 @@ public slots:
 protected:
     void showEvent(QShowEvent *e) override;
     void hideEvent(QHideEvent *e) override;
+    void enterEvent(QEnterEvent *e) override;
+    void leaveEvent(QEvent *e) override;
+
+private:
+    void showTemporarily();
+    void startHideTimer();
 
 private:
     Ui::NotifyWindow *ui;
@@ -38,8 +44,10 @@ private:
     QPropertyAnimation *m_pa_appear, *m_pa_hide;
 
     QTimer *m_updateTimer;
+    QTimer *m_autoHideTimer;
     QMenu *m_trayMenu;
 
     MediaSession *m_mediaSession;
+    bool m_mouseHovering;
 };
 #endif // NOTIFYWINDOW_H

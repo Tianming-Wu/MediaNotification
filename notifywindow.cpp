@@ -9,8 +9,9 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     : QMainWindow(parent, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::NoDropShadowWindowHint | Qt::ToolTip)
     , ui(new Ui::NotifyWindow)
     , m_pa_appear(new QPropertyAnimation(this, "geometry", this)), m_pa_hide(new QPropertyAnimation(this, "geometry", this))
-    , m_updateTimer(new QTimer(this)), m_trayMenu(new QMenu(this))
+    , m_updateTimer(new QTimer(this)), m_autoHideTimer(new QTimer(this)), m_trayMenu(new QMenu(this))
     , m_mediaSession(new MediaSession(this))
+    , m_mouseHovering(false)
 {
     ui->setupUi(this);
     // Property setup
@@ -19,6 +20,7 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     setAttribute(Qt::WA_QuitOnClose); // Make sure to quit, since this is a tooltip.
 
     setFocusPolicy(Qt::NoFocus);
+    setMouseTracking(true);
     // setFixedSize(600, 200);
 
     // Calculate hiding status and show status box
@@ -34,6 +36,15 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     m_pa_hide->setEasingCurve(QEasingCurve::InQuad);
     m_pa_appear->setDuration(250); m_pa_hide->setDuration(250);
 
+    // Initialize Auto-hide Timer
+    m_autoHideTimer->setSingleShot(true);
+    m_autoHideTimer->setInterval(2000); // 2 seconds
+    connect(m_autoHideTimer, &QTimer::timeout, this, [this]() {
+        if (!m_mouseHovering) {
+            hide();
+        }
+    });
+
     // Initialize Menu
     m_trayMenu->addAction(tr("glob.tray_menu.exit"), this, [this]{ close(); });
 
@@ -48,14 +59,7 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     connect(m_mediaSession, &MediaSession::positionChanged, this, &NotifyWindow::onPositionChanged);
     connect(m_mediaSession, &MediaSession::sessionActiveChanged, this, &NotifyWindow::onSessionActiveChanged);
 
-
-    // MediaInfo info = m_mediaSession->currentMediaInfo();
-    // PlaybackStatus status = m_mediaSession->playbackStatus();
-
-    // ui->lbName->setText(info.title);
-
-    // 触发一次主动刷新，尽快获取异步媒体属性
-    m_mediaSession->refresh();
+    // 不在启动时显示窗口，等待媒体事件触发
 }
 
 NotifyWindow::~NotifyWindow()
@@ -70,11 +74,24 @@ void NotifyWindow::onMediaInfoChanged(const MediaInfo &info)
     // 若有其它标签（如艺术家/专辑），可在此设置，例如：
     // ui->lbArtist->setText(info.artist);
     // ui->lbAlbum->setText(info.album);
+
+    // 更新预览图片
+    if (!info.thumbnail.isNull()) {
+        auto scaled = info.thumbnail.scaled(ui->lbImage->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        ui->lbImage->setPixmap(scaled);
+    } else {
+        ui->lbImage->setText("No content"); // replace with a placeholder image later
+    }
+
+    // 媒体信息变化时显示窗口
+    showTemporarily();
 }
 
 void NotifyWindow::onPlaybackStatusChanged(PlaybackStatus status)
 {
     // 可根据状态显示/隐藏或更新状态图标
+    // 播放状态变化时显示窗口
+    showTemporarily();
 }
 
 void NotifyWindow::onPositionChanged(qint64 position)
@@ -91,6 +108,7 @@ void NotifyWindow::showEvent(QShowEvent *e)
 {
     QMainWindow::showEvent(e);
     m_pa_appear->start();
+    startHideTimer();
 }
 
 void NotifyWindow::hideEvent(QHideEvent *e)
@@ -99,3 +117,34 @@ void NotifyWindow::hideEvent(QHideEvent *e)
     m_pa_hide->start();
     QTimer::singleShot(360, this, [this]{ QMainWindow::hide(); });
 }
+
+void NotifyWindow::enterEvent(QEnterEvent *e)
+{
+    QMainWindow::enterEvent(e);
+    m_mouseHovering = true;
+    m_autoHideTimer->stop();
+}
+
+void NotifyWindow::leaveEvent(QEvent *e)
+{
+    QMainWindow::leaveEvent(e);
+    m_mouseHovering = false;
+    startHideTimer();
+}
+
+void NotifyWindow::showTemporarily()
+{
+    if (!isVisible()) {
+        show();
+    } else {
+        // 如果已经显示，重新开始计时
+        startHideTimer();
+    }
+}
+
+void NotifyWindow::startHideTimer()
+{
+    if (!m_mouseHovering && isVisible()) {
+        m_autoHideTimer->start();
+    }
+

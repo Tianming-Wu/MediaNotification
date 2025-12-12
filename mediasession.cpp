@@ -2,9 +2,12 @@
 #include <winrt/Windows.Media.Control.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Storage.Streams.h>
 #include <string>
 #include <QDebug>
 #include <QtConcurrent>
+#include <QPixmap>
+#include <QImage>
 
 using namespace winrt;
 using namespace winrt::Windows::Media::Control;
@@ -23,7 +26,7 @@ MediaSession::~MediaSession()
 bool MediaSession::initialize()
 {
     // 在线程池中执行初始化
-    QtConcurrent::run([this]() {
+    QFuture<void> _ = QtConcurrent::run([this]() {
         try {
             // 在线程池线程上请求会话管理器（自动 MTA）
             auto manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
@@ -90,7 +93,7 @@ bool MediaSession::setupSessionEvents()
 
 void MediaSession::updateCurrentSession()
 {
-    QtConcurrent::run([this]() {
+    QFuture<void> _ = QtConcurrent::run([this]() {
         try {
             cleanupCurrentSession();
 
@@ -239,10 +242,35 @@ void MediaSession::fetchMediaProperties()
                             // 获取专辑
                             newInfo.album = hStringToString(props.AlbumTitle());
 
+                            // 尝试读取缩略图（预览图片）
+                            try {
+                                auto thumbRef = props.Thumbnail();
+                                if (thumbRef) {
+                                    auto streamOp = thumbRef.OpenReadAsync();
+                                    auto randomStream = streamOp.get();
+                                    if (randomStream) {
+                                        // 使用 DataReader 读取字节
+                                        winrt::Windows::Storage::Streams::DataReader reader(randomStream);
+                                        auto size = static_cast<uint32_t>(randomStream.Size());
+                                        reader.LoadAsync(size).get();
+                                        std::vector<uint8_t> bytes(size);
+                                        reader.ReadBytes(winrt::array_view<uint8_t>(bytes));
+                                        // 转换为 QPixmap
+                                        QPixmap pix;
+                                        if (pix.loadFromData(bytes.data(), static_cast<uint>(bytes.size()))) {
+                                            newInfo.thumbnail = pix;
+                                        }
+                                    }
+                                }
+                            } catch (const hresult_error &ex) {
+                                qWarning() << "Read thumbnail failed:" << hStringToString(ex.message());
+                            }
+
                             // 只有当信息有变化时才发送信号
                             if (newInfo.title != m_currentInfo.title ||
                                 newInfo.artist != m_currentInfo.artist ||
-                                newInfo.album != m_currentInfo.album) {
+                                newInfo.album != m_currentInfo.album ||
+                                (!newInfo.thumbnail.isNull() && newInfo.thumbnail.cacheKey() != m_currentInfo.thumbnail.cacheKey())) {
 
                                 m_currentInfo = newInfo;
                                 QMetaObject::invokeMethod(this, [this]() {

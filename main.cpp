@@ -18,6 +18,7 @@ int main(int argc, char *argv[])
         }
     }
     NotifyWindow w;
-    w.show();
+    // 不在启动时显示，等待媒体事件触发
+    // w.show();
     return a.exec();
 }

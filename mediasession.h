@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QPixmap>
 #include <winrt/Windows.Media.Control.h>
 #include <winrt/Windows.Foundation.h>
 
