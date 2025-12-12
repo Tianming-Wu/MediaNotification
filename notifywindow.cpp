@@ -37,15 +37,47 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     // Initialize Menu
     m_trayMenu->addAction(tr("glob.tray_menu.exit"), this, [this]{ close(); });
 
-    // Fetch media information
-    connect(m_mediaSession, &MediaSession::sessionChanged, this, []{});
-    connect(m_mediaSession, &MediaSession::playbackStatusChanged, this, []{});
+    // Intialize Media Session
+    if(!m_mediaSession->initialize()) {
+        qDebug() << "Warning: mediaSession initialize failed.";
+    }
 
+    // Fetch media information
+    connect(m_mediaSession, &MediaSession::mediaInfoChanged,  this, &NotifyWindow::onMediaInfoChanged);
+    connect(m_mediaSession, &MediaSession::playbackStatusChanged, this, &NotifyWindow::onPlaybackStatusChanged);
+    connect(m_mediaSession, &MediaSession::positionChanged, this, &NotifyWindow::onPositionChanged);
+    connect(m_mediaSession, &MediaSession::sessionActiveChanged, this, &NotifyWindow::onSessionActiveChanged);
+
+
+    MediaInfo info = m_mediaSession->currentMediaInfo();
+    PlaybackStatus status = m_mediaSession->playbackStatus();
+
+    ui->lbName->setText(info.title);
 }
 
 NotifyWindow::~NotifyWindow()
 {
     delete ui;
+}
+
+void NotifyWindow::onMediaInfoChanged(const MediaInfo &info)
+{
+
+}
+
+void NotifyWindow::onPlaybackStatusChanged(PlaybackStatus status)
+{
+
+}
+
+void NotifyWindow::onPositionChanged(qint64 position)
+{
+
+}
+
+void NotifyWindow::onSessionActiveChanged(bool active)
+{
+
 }
 
 void NotifyWindow::showEvent(QShowEvent *e)
@@ -58,5 +90,5 @@ void NotifyWindow::hideEvent(QHideEvent *e)
 {
     e->ignore();
     m_pa_hide->start();
-    QTimer::singleShot(360, [this]{ QMainWindow::hide(); });
+    QTimer::singleShot(360, this, [this]{ QMainWindow::hide(); });
 }

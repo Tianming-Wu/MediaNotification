@@ -22,6 +22,12 @@ public:
     NotifyWindow(QWidget *parent = nullptr);
     ~NotifyWindow();
 
+public slots:
+    void onMediaInfoChanged(const MediaInfo &info);
+    void onPlaybackStatusChanged(PlaybackStatus status);
+    void onPositionChanged(qint64 position);
+    void onSessionActiveChanged(bool active);
+
 protected:
     void showEvent(QShowEvent *e) override;
     void hideEvent(QHideEvent *e) override;

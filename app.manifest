@@ -1,5 +1,42 @@
-<application xmlns="urn:schemas-microsoft-com:asm.v3">
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <!-- 应用程序标识 -->
+  <assemblyIdentity
+    version="1.0.0.0"
+    processorArchitecture="*"
+    name="YourCompany.YourApp"
+    type="win32"/>
+
+  <!-- 应用程序描述 -->
+  <description>Your Application Description</description>
+
+  <!-- Windows 10/11 兼容性 -->
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <!-- Windows 10 和 Windows 11 -->
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/> <!-- Windows 10 -->
+      <supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d0da78}"/> <!-- Windows 11 -->
+    </application>
+  </compatibility>
+
+  <!-- Windows 设置 -->
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>
-        <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+      <!-- 启用 UTF-8 代码页 -->
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+      <!-- DPI 感知 -->
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware>
     </windowsSettings>
-</application>
+  </application>
+
+  <!-- 如果需要媒体控制权限，添加以下部分 -->
+  <extensions>
+    <Extension Category="windows.activatableClass.inProcessServer">
+      <InProcessServer>
+        <Path>Windows.Media.Control.dll</Path>
+        <ActivatableClass ActivatableClassId="Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager" ThreadingModel="both" />
+      </InProcessServer>
+    </Extension>
+  </extensions>
+</assembly>

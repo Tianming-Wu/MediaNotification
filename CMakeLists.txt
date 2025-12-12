@@ -19,6 +19,7 @@ set(PROJECT_SOURCES
     notifywindow.h notifywindow.cpp notifywindow.ui
     mediasession.h mediasession.cpp
     ${TS_FILES}
+    # app.manifest
 )
 
 if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
@@ -27,7 +28,6 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
     qt_add_executable(MediaNotification
         MANUAL_FINALIZATION
         ${PROJECT_SOURCES}
-        app.manifest
     )
 # Define target properties for Android with Qt 6 as:
 #    set_property(TARGET MediaNotification APPEND PROPERTY QT_ANDROID_PACKAGE_SOURCE_DIR
@@ -68,25 +68,41 @@ set_target_properties(MediaNotification PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
 
-# 处理平台相关内容
+# 1. 添加Windows SDK头文件路径（放在target_link_libraries之前）
 if(WIN32)
-    # 添加Windows媒体控制相关的库
-    set(WINDOWS_SDK_VERSION "10.0.26100.0") # 根据你的SDK版本调整
-    target_compile_definitions(MediaNotification PRIVATE
-        _WIN32_WINNT=0x0A00  # Windows 10
+    # 获取Windows SDK路径
+    get_filename_component(WINDOWS_SDK_DIR "$ENV{WindowsSdkDir}" ABSOLUTE)
+
+    # 添加Windows Runtime支持
+    target_compile_options(${PROJECT_NAME} PRIVATE
+        "/permissive-"  # 严格的C++标准遵从
+        "/Zc:twoPhase"  # 两阶段名称查找
+        "/bigobj"       # 支持更多代码
+    )
+
+    # 关键：链接必要的Windows Runtime库
+    target_link_libraries(${PROJECT_NAME} PRIVATE
+        WindowsApp.lib      # Windows应用支持
+        runtimeobject.lib   # Windows Runtime对象支持
+    )
+
+    # 设置Windows特性宏
+    target_compile_definitions(${PROJECT_NAME} PRIVATE
+        WIN32_LEAN_AND_MEAN
+        NOMINMAX
+        UNICODE
+        _UNICODE
+        _WIN32_WINNT=0x0A00     # Windows 10
         WINVER=0x0A00
-        NTDDI_VERSION=0x0A000006  # Windows 10 1803
+        NTDDI_VERSION=0x0A000000  # Windows 10
     )
 
-    # 链接必要的库
-    target_link_libraries(MediaNotification PRIVATE
-        windowsapp runtimeobject
-    )
-
-    # 在CMake中嵌入清单
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/app.manifest")
-        set_target_properties(MediaNotification PROPERTIES
-            LINK_FLAGS "/MANIFEST:EMBED /MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/app.manifest"
+    # 如果使用MSVC编译器
+    if(MSVC)
+        target_compile_options(${PROJECT_NAME} PRIVATE
+            /EHsc           # C++异常处理
+            /Zc:wchar_t     # wchar_t是内置类型
+            /Zc:inline      # 移除未引用函数
         )
     endif()
 endif()

@@ -1,347 +1,494 @@
-// mediasession.cpp - 修正后的实现
 #include "mediasession.h"
-#include <roapi.h>
+#include <windows.h>
 #include <wrl.h>
 #include <wrl/client.h>
+#include <roapi.h>
 #include <windows.media.control.h>
-#include <windows.foundation.h>
-#include <windows.foundation.collections.h>
 #include <QDebug>
 
-// 激活Windows Runtime
-#include <winrt/Windows.Media.Control.h>
-#include <winrt/Windows.Foundation.h>
-#include <winrt/Windows.Storage.Streams.h>
+// 简化COM智能指针
+template<typename T>
+using ComPtr = Microsoft::WRL::ComPtr<T>;
 
-using namespace winrt;
 using namespace ABI::Windows::Media::Control;
 using namespace ABI::Windows::Foundation;
 
-// 简化的封装类
-class MediaAsyncCallback {
+// GUID定义
+namespace {
+// GlobalSystemMediaTransportControlsSessionManager
+const GUID CLSID_GlobalSystemMediaTransportControlsSessionManager =
+    {0x99FA3FF4, 0x1742, 0x42E6, {0x81, 0xE8, 0x31, 0xF8, 0x48, 0xA4, 0x8F, 0x6C}};
+
+// const IID IID_IGlobalSystemMediaTransportControlsSessionManager =
+//     {0xddb0472d, 0xc911, 0x4a1f, {0x86, 0xd9, 0xdc, 0x3d, 0x9a, 0x4f, 0x8c, 0x4d}};
+}
+
+// 异步回调模板
+template<typename TResult>
+class MediaAsyncCallback : public Microsoft::WRL::RuntimeClass<
+                               Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+                               ABI::Windows::Foundation::IAsyncOperationCompletedHandler<TResult>>
+{
 public:
-    template<typename TResult>
-    class Callback : public Microsoft::WRL::RuntimeClass<
-                         Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
-                         ABI::Windows::Foundation::IAsyncOperationCompletedHandler<TResult>>
+    MediaAsyncCallback(std::function<void(ABI::Windows::Foundation::IAsyncOperation<TResult>*)> callback)
+        : m_callback(std::move(callback)) {}
+
+    HRESULT STDMETHODCALLTYPE Invoke(
+        ABI::Windows::Foundation::IAsyncOperation<TResult>* asyncOp,
+        ABI::Windows::Foundation::AsyncStatus status) override
     {
-    public:
-        Callback(std::function<void(ABI::Windows::Foundation::IAsyncOperation<TResult>*)> callback)
-            : m_callback(callback) {}
-
-        STDMETHOD(Invoke)(ABI::Windows::Foundation::IAsyncOperation<TResult>* asyncOp,
-                          ABI::Windows::Foundation::AsyncStatus status) override
-        {
-            if (status == ABI::Windows::Foundation::AsyncStatus::Completed) {
-                m_callback(asyncOp);
-            }
-            return S_OK;
+        if (status == ABI::Windows::Foundation::AsyncStatus::Completed) {
+            m_callback(asyncOp);
         }
+        return S_OK;
+    }
 
-    private:
-        std::function<void(ABI::Windows::Foundation::IAsyncOperation<TResult>*)> m_callback;
-    };
+private:
+    std::function<void(ABI::Windows::Foundation::IAsyncOperation<TResult>*)> m_callback;
 };
 
 MediaSession::MediaSession(QObject *parent)
     : QObject(parent)
 {
-    // 初始化Windows Runtime
-    HRESULT hr = RoInitialize(RO_INIT_MULTITHREADED);
-    if (FAILED(hr)) {
-        qWarning() << "Failed to initialize Windows Runtime:" << hr;
-    }
+    // qt had probably initialized somewhere else.
+    // if (!initializeCom()) {
+    //     qWarning() << "Failed to initialize COM";
+    // }
 }
 
 MediaSession::~MediaSession()
 {
-    UnregisterEvents();
+    cleanupCom();
+}
+
+bool MediaSession::initializeCom()
+{
+    HRESULT hr = RoInitialize(RO_INIT_MULTITHREADED);
+    if (FAILED(hr)) {
+        qWarning() << "RoInitialize failed:" << hr;
+        return false;
+    }
+    return true;
+}
+
+void MediaSession::cleanupCom()
+{
+    cleanupCurrentSession();
+
+    // 释放会话管理器
+    if (m_sessionManager) {
+        auto manager = static_cast<IGlobalSystemMediaTransportControlsSessionManager*>(m_sessionManager);
+        if (m_sessionChangedCookie.value != 0) {
+            manager->remove_CurrentSessionChanged(m_sessionChangedCookie);
+        }
+        manager->Release();
+        m_sessionManager = nullptr;
+    }
+
     RoUninitialize();
 }
 
-bool MediaSession::Initialize()
+bool MediaSession::initialize()
 {
-    try {
-        // 使用C++/WinRT方式创建对象
-        auto manager = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
-        sessionManager = manager.as<ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSessionManager>();
-
-        if (!sessionManager) {
-            qWarning() << "Failed to get session manager";
-            return false;
-        }
-
-        // 注册会话改变事件
-        HRESULT hr = sessionManager->add_CurrentSessionChanged(
-            Microsoft::WRL::Callback<
-                ABI::Windows::Foundation::ITypedEventHandler<
-                    GlobalSystemMediaTransportControlsSessionManager*,
-                    IInspectable*>>(
-                &OnSessionChangedStatic, this).Get(),
-            &sessionChangedToken);
-
-        if (FAILED(hr)) {
-            qWarning() << "Failed to register session changed event:" << hr;
-            return false;
-        }
-
-        // 获取当前会话
-        UpdateCurrentSession();
-
-        return true;
+    if (m_sessionManager) {
+        return true; // 已经初始化
     }
-    catch (const winrt::hresult_error& e) {
-        qWarning() << "Initialize failed:" << e.code() << e.message().c_str();
+
+    // 创建会话管理器
+    IGlobalSystemMediaTransportControlsSessionManager* manager = nullptr;
+    HRESULT hr = CoCreateInstance(
+        CLSID_GlobalSystemMediaTransportControlsSessionManager,
+        nullptr,
+        CLSCTX_INPROC_SERVER,
+        IID_IGlobalSystemMediaTransportControlsSessionManager,
+        reinterpret_cast<void**>(&manager)
+        );
+
+    if (FAILED(hr) || !manager) {
+        qWarning() << "Failed to create session manager:" << hr;
         return false;
+    }
+
+    m_sessionManager = manager;
+
+    // 设置会话改变事件
+    if (!setupSessionEvents()) {
+        qWarning() << "Failed to setup session events";
+        cleanupCom();
+        return false;
+    }
+
+    // 获取当前会话
+    updateCurrentSession();
+
+    return true;
+}
+
+bool MediaSession::setupSessionEvents()
+{
+    auto manager = static_cast<IGlobalSystemMediaTransportControlsSessionManager*>(m_sessionManager);
+
+    // 创建回调
+    auto callback = Microsoft::WRL::Callback<
+                        ABI::Windows::Foundation::ITypedEventHandler<
+                            GlobalSystemMediaTransportControlsSessionManager*,
+                            CurrentSessionChangedEventArgs*>>(
+                        [this](auto* sender, auto* args) -> HRESULT {
+                            handleSessionChanged();
+                            return S_OK;
+                        }).Get();
+
+    EventRegistrationToken token;
+    HRESULT hr = manager->add_CurrentSessionChanged(callback, &token);
+
+    if (FAILED(hr)) {
+        qWarning() << "Failed to register session changed event:" << hr;
+        return false;
+    }
+
+    m_sessionChangedCookie = token;
+    return true;
+}
+
+void MediaSession::updateCurrentSession()
+{
+    cleanupCurrentSession();
+
+    if (!m_sessionManager) return;
+
+    auto manager = static_cast<IGlobalSystemMediaTransportControlsSessionManager*>(m_sessionManager);
+    IGlobalSystemMediaTransportControlsSession* session = nullptr;
+
+    HRESULT hr = manager->GetCurrentSession(&session);
+    if (SUCCEEDED(hr) && session) {
+        m_currentSession = session;
+
+        // 设置媒体事件监听
+        if (setupMediaEvents()) {
+            // 立即获取当前状态
+            fetchPlaybackStatus();
+            fetchMediaProperties();
+            fetchTimelineProperties();
+        }
+    } else {
+        m_currentSession = nullptr;
+        emit sessionActiveChanged(false);
     }
 }
 
-void MediaSession::UpdateCurrentSession()
+void MediaSession::cleanupCurrentSession()
 {
-    if (!sessionManager) return;
+    if (!m_currentSession) return;
 
-    // 清理旧事件
-    if (currentSession) {
-        if (mediaPropsToken.value != 0) {
-            currentSession->remove_MediaPropertiesChanged(mediaPropsToken);
-        }
-        if (playbackInfoToken.value != 0) {
-            currentSession->remove_PlaybackInfoChanged(playbackInfoToken);
-        }
-        if (timelineToken.value != 0) {
-            currentSession->remove_TimelinePropertiesChanged(timelineToken);
-        }
+    auto session = static_cast<IGlobalSystemMediaTransportControlsSession*>(m_currentSession);
+
+    // 移除事件监听
+    if (m_mediaPropsCookie.value != 0) {
+        session->remove_MediaPropertiesChanged(m_mediaPropsCookie);
+    }
+    if (m_playbackInfoCookie.value != 0) {
+        session->remove_PlaybackInfoChanged(m_playbackInfoCookie);
+    }
+    if (m_timelineCookie.value != 0) {
+        session->remove_TimelinePropertiesChanged(m_timelineCookie);
     }
 
-    // 获取新会话
-    HRESULT hr = sessionManager->GetCurrentSession(&currentSession);
-    if (FAILED(hr) || !currentSession) {
-        emit playbackStatusChanged(PlaybackStatus::Closed);
+    session->Release();
+    m_currentSession = nullptr;
+}
+
+bool MediaSession::setupMediaEvents()
+{
+    if (!m_currentSession) return false;
+
+    auto session = static_cast<IGlobalSystemMediaTransportControlsSession*>(m_currentSession);
+
+    // 媒体属性改变事件
+    auto mediaCallback = Microsoft::WRL::Callback<
+                             ABI::Windows::Foundation::ITypedEventHandler<
+                                 GlobalSystemMediaTransportControlsSession*,
+                                 MediaPropertiesChangedEventArgs*>>(
+                             [this](auto* sender, auto* args) -> HRESULT {
+                                 handleMediaPropertiesChanged();
+                                 return S_OK;
+                             }).Get();
+
+    EventRegistrationToken token;
+    HRESULT hr = session->add_MediaPropertiesChanged(mediaCallback, &token);
+    if (SUCCEEDED(hr)) {
+        m_mediaPropsCookie = token;
+    }
+
+    // 播放信息改变事件
+    auto playbackCallback = Microsoft::WRL::Callback<
+                                ABI::Windows::Foundation::ITypedEventHandler<
+                                    GlobalSystemMediaTransportControlsSession*,
+                                    PlaybackInfoChangedEventArgs*>>(
+                                [this](auto* sender, auto* args) -> HRESULT {
+                                    handlePlaybackInfoChanged();
+                                    return S_OK;
+                                }).Get();
+
+    hr = session->add_PlaybackInfoChanged(playbackCallback, &token);
+    if (SUCCEEDED(hr)) {
+        m_playbackInfoCookie = token;
+    }
+
+    // 时间线改变事件
+    auto timelineCallback = Microsoft::WRL::Callback<
+                                ABI::Windows::Foundation::ITypedEventHandler<
+                                    GlobalSystemMediaTransportControlsSession*,
+                                    TimelinePropertiesChangedEventArgs*>>(
+                                [this](auto* sender, auto* args) -> HRESULT {
+                                    handleTimelinePropertiesChanged();
+                                    return S_OK;
+                                }).Get();
+
+    hr = session->add_TimelinePropertiesChanged(timelineCallback, &token);
+    if (SUCCEEDED(hr)) {
+        m_timelineCookie = token;
+    }
+
+    return true;
+}
+
+void MediaSession::handleSessionChanged()
+{
+    QMetaObject::invokeMethod(this, [this]() {
+        updateCurrentSession();
+        emit sessionActiveChanged(m_currentSession != nullptr);
+    }, Qt::QueuedConnection);
+}
+
+void MediaSession::handleMediaPropertiesChanged()
+{
+    QMetaObject::invokeMethod(this, [this]() {
+        fetchMediaProperties();
+    }, Qt::QueuedConnection);
+}
+
+void MediaSession::handlePlaybackInfoChanged()
+{
+    QMetaObject::invokeMethod(this, [this]() {
+        fetchPlaybackStatus();
+    }, Qt::QueuedConnection);
+}
+
+void MediaSession::handleTimelinePropertiesChanged()
+{
+    QMetaObject::invokeMethod(this, [this]() {
+        fetchTimelineProperties();
+    }, Qt::QueuedConnection);
+}
+
+void MediaSession::fetchMediaProperties()
+{
+    if (!m_currentSession) return;
+
+    auto session = static_cast<IGlobalSystemMediaTransportControlsSession*>(m_currentSession);
+
+    // 异步获取媒体属性
+    IAsyncOperation<GlobalSystemMediaTransportControlsSessionMediaProperties*>* asyncOp = nullptr;
+    HRESULT hr = session->TryGetMediaPropertiesAsync(&asyncOp);
+
+    if (SUCCEEDED(hr) && asyncOp) {
+        // 设置完成回调
+        auto callback = Microsoft::WRL::Make<MediaAsyncCallback<
+            GlobalSystemMediaTransportControlsSessionMediaProperties*>>(
+            [this](IAsyncOperation<GlobalSystemMediaTransportControlsSessionMediaProperties*>* op) {
+                processMediaPropertiesAsync(op);
+            });
+
+        asyncOp->put_Completed(callback.Get());
+        asyncOp->Release();
+    }
+}
+
+void MediaSession::processMediaPropertiesAsync(void* asyncOp)
+{
+    auto operation = static_cast<IAsyncOperation<GlobalSystemMediaTransportControlsSessionMediaProperties*>*>(asyncOp);
+
+    IGlobalSystemMediaTransportControlsSessionMediaProperties* props = nullptr;
+    HRESULT hr = operation->GetResults(&props);
+
+    if (SUCCEEDED(hr) && props) {
+        processMediaPropertiesResult(props);
+        props->Release();
+    }
+
+    operation->Release();
+}
+
+void MediaSession::processMediaPropertiesResult(void* mediaProperties)
+{
+    auto props = static_cast<IGlobalSystemMediaTransportControlsSessionMediaProperties*>(mediaProperties);
+
+    MediaInfo newInfo;
+
+    // 获取标题
+    HSTRING hTitle = nullptr;
+    if (SUCCEEDED(props->get_Title(&hTitle))) {
+        newInfo.title = hStringToString(hTitle);
+        if (hTitle) WindowsDeleteString(hTitle);
+    }
+
+    // 获取艺术家
+    HSTRING hArtist = nullptr;
+    if (SUCCEEDED(props->get_Artist(&hArtist))) {
+        newInfo.artist = hStringToString(hArtist);
+        if (hArtist) WindowsDeleteString(hArtist);
+    }
+
+    // 获取专辑
+    HSTRING hAlbum = nullptr;
+    if (SUCCEEDED(props->get_AlbumTitle(&hAlbum))) {
+        newInfo.album = hStringToString(hAlbum);
+        if (hAlbum) WindowsDeleteString(hAlbum);
+    }
+
+    // 只有当信息有变化时才发送信号
+    if (newInfo.title != m_currentInfo.title ||
+        newInfo.artist != m_currentInfo.artist ||
+        newInfo.album != m_currentInfo.album) {
+
+        m_currentInfo = newInfo;
+        emit mediaInfoChanged(newInfo);
+    }
+}
+
+void MediaSession::fetchPlaybackStatus()
+{
+    if (!m_currentSession) {
+        if (m_currentStatus != PlaybackStatus::Stopped) {
+            m_currentStatus = PlaybackStatus::Stopped;
+            emit playbackStatusChanged(m_currentStatus);
+        }
         return;
     }
 
-    // 注册新会话事件
-    RegisterSessionEvents();
+    auto session = static_cast<IGlobalSystemMediaTransportControlsSession*>(m_currentSession);
+    IGlobalSystemMediaTransportControlsSessionPlaybackInfo* playbackInfo = nullptr;
 
-    // 立即获取一次信息
-    PollMediaInfo();
-}
+    HRESULT hr = session->GetPlaybackInfo(&playbackInfo);
+    if (SUCCEEDED(hr) && playbackInfo) {
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus status;
+        hr = playbackInfo->get_PlaybackStatus(&status);
 
-void MediaSession::RegisterSessionEvents()
-{
-    if (!currentSession) return;
+        if (SUCCEEDED(hr)) {
+            PlaybackStatus newStatus;
+            switch (status) {
+            case GlobalSystemMediaTransportControlsSessionPlaybackStatus_Playing:
+                newStatus = PlaybackStatus::Playing;
+                break;
+            case GlobalSystemMediaTransportControlsSessionPlaybackStatus_Paused:
+                newStatus = PlaybackStatus::Paused;
+                break;
+            case GlobalSystemMediaTransportControlsSessionPlaybackStatus_Changing:
+                newStatus = PlaybackStatus::Changing;
+                break;
+            default:
+                newStatus = PlaybackStatus::Stopped;
+                break;
+            }
 
-    // 注册媒体属性改变事件
-    currentSession->add_MediaPropertiesChanged(
-        Microsoft::WRL::Callback<
-            ABI::Windows::Foundation::ITypedEventHandler<
-                GlobalSystemMediaTransportControlsSession*,
-                IInspectable*>>(
-            &OnMediaPropertiesChangedStatic, this).Get(),
-        &mediaPropsToken);
-
-    // 注册播放信息改变事件
-    currentSession->add_PlaybackInfoChanged(
-        Microsoft::WRL::Callback<
-            ABI::Windows::Foundation::ITypedEventHandler<
-                GlobalSystemMediaTransportControlsSession*,
-                IInspectable*>>(
-            &OnPlaybackInfoChangedStatic, this).Get(),
-        &playbackInfoToken);
-
-    // 注册时间线改变事件
-    currentSession->add_TimelinePropertiesChanged(
-        Microsoft::WRL::Callback<
-            ABI::Windows::Foundation::ITypedEventHandler<
-                GlobalSystemMediaTransportControlsSession*,
-                IInspectable*>>(
-            &OnTimelinePropertiesChangedStatic, this).Get(),
-        &timelineToken);
-}
-
-// 静态回调函数
-HRESULT CALLBACK MediaSession::OnSessionChangedStatic(
-    ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSessionManager* sender,
-    IInspectable* args,
-    void* context)
-{
-    MediaSession* self = static_cast<MediaSession*>(context);
-    return self->OnSessionChanged(sender);
-}
-
-HRESULT CALLBACK MediaSession::OnMediaPropertiesChangedStatic(
-    ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSession* sender,
-    IInspectable* args,
-    void* context)
-{
-    MediaSession* self = static_cast<MediaSession*>(context);
-    return self->OnMediaPropertiesChanged(sender);
-}
-
-HRESULT CALLBACK MediaSession::OnPlaybackInfoChangedStatic(
-    ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSession* sender,
-    IInspectable* args,
-    void* context)
-{
-    MediaSession* self = static_cast<MediaSession*>(context);
-    return self->OnPlaybackInfoChanged(sender);
-}
-
-HRESULT CALLBACK MediaSession::OnTimelinePropertiesChangedStatic(
-    ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSession* sender,
-    IInspectable* args,
-    void* context)
-{
-    MediaSession* self = static_cast<MediaSession*>(context);
-    return self->OnTimelinePropertiesChanged(sender);
-}
-
-// 实例回调方法
-HRESULT MediaSession::OnSessionChanged(
-    ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSessionManager* sender)
-{
-    QMetaObject::invokeMethod(this, [this]() {
-        UpdateCurrentSession();
-    }, Qt::QueuedConnection);
-    return S_OK;
-}
-
-HRESULT MediaSession::OnMediaPropertiesChanged(
-    ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSession* sender)
-{
-    QMetaObject::invokeMethod(this, [this]() {
-        PollMediaInfo();
-    }, Qt::QueuedConnection);
-    return S_OK;
-}
-
-HRESULT MediaSession::OnPlaybackInfoChanged(
-    ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSession* sender)
-{
-    QMetaObject::invokeMethod(this, [this]() {
-        PlaybackStatus status = GetPlaybackStatus();
-        emit playbackStatusChanged(status);
-
-        if (status == PlaybackStatus::Playing || status == PlaybackStatus::Paused) {
-            PollMediaInfo();
-        }
-    }, Qt::QueuedConnection);
-    return S_OK;
-}
-
-HRESULT MediaSession::OnTimelinePropertiesChanged(
-    ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSession* sender)
-{
-    QMetaObject::invokeMethod(this, [this]() {
-        PollMediaInfo();
-    }, Qt::QueuedConnection);
-    return S_OK;
-}
-
-MediaInfo MediaSession::GetCurrentMediaInfo()
-{
-    MediaInfo info;
-
-    if (!currentSession) return info;
-
-    try {
-        // 使用C++/WinRT简化异步调用
-        auto session = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession::GetForSessionId({});
-
-        auto props = session.TryGetMediaPropertiesAsync().get();
-        if (props) {
-            info.title = QString::fromStdString(winrt::to_string(props.Title()));
-            info.artist = QString::fromStdString(winrt::to_string(props.Artist()));
-            info.albumTitle = QString::fromStdString(winrt::to_string(props.AlbumTitle()));
-
-            // 获取时间线
-            auto timeline = session.GetTimelineProperties();
-            info.position = std::chrono::duration_cast<std::chrono::milliseconds>(timeline.Position()).count();
-            info.duration = std::chrono::duration_cast<std::chrono::milliseconds>(timeline.EndTime()).count();
-
-            emit mediaPropertiesChanged(info);
-        }
-    }
-    catch (const winrt::hresult_error& e) {
-        qWarning() << "GetCurrentMediaInfo failed:" << e.code();
-    }
-
-    return info;
-}
-
-PlaybackStatus MediaSession::GetPlaybackStatus()
-{
-    if (!currentSession) return PlaybackStatus::Closed;
-
-    try {
-        auto session = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession::GetForSessionId({});
-        auto playbackInfo = session.GetPlaybackInfo();
-        auto status = playbackInfo.PlaybackStatus();
-
-        return static_cast<PlaybackStatus>(static_cast<int>(status));
-    }
-    catch (...) {
-        return PlaybackStatus::Closed;
-    }
-}
-
-bool MediaSession::SendPlaybackCommand(PlaybackCommand command)
-{
-    if (!currentSession) return false;
-
-    try {
-        auto session = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession::GetForSessionId({});
-
-        switch (command) {
-        case PlaybackCommand::Play:
-            session.TryPlayAsync().get();
-            break;
-        case PlaybackCommand::Pause:
-            session.TryPauseAsync().get();
-            break;
-        case PlaybackCommand::Stop:
-            session.TryStopAsync().get();
-            break;
-        case PlaybackCommand::Next:
-            session.TrySkipNextAsync().get();
-            break;
-        case PlaybackCommand::Previous:
-            session.TrySkipPreviousAsync().get();
-            break;
+            if (newStatus != m_currentStatus) {
+                m_currentStatus = newStatus;
+                emit playbackStatusChanged(newStatus);
+            }
         }
 
-        return true;
-    }
-    catch (...) {
-        return false;
+        playbackInfo->Release();
     }
 }
 
-void MediaSession::PollMediaInfo()
+void MediaSession::fetchTimelineProperties()
 {
-    if (!currentSession) return;
+    if (!m_currentSession) return;
 
-    PlaybackStatus status = GetPlaybackStatus();
-    if (status == PlaybackStatus::Playing || status == PlaybackStatus::Paused) {
-        GetCurrentMediaInfo();
+    auto session = static_cast<IGlobalSystemMediaTransportControlsSession*>(m_currentSession);
+    IGlobalSystemMediaTransportControlsSessionTimelineProperties* timeline = nullptr;
+
+    HRESULT hr = session->GetTimelineProperties(&timeline);
+    if (SUCCEEDED(hr) && timeline) {
+        TimeSpan position, duration;
+        timeline->get_Position(&position);
+        timeline->get_EndTime(&duration);
+
+        qint64 newPosition = timeSpanToMilliseconds(position.Duration);
+        qint64 newDuration = timeSpanToMilliseconds(duration.Duration);
+
+        if (newPosition != m_currentInfo.position) {
+            m_currentInfo.position = newPosition;
+            emit positionChanged(newPosition);
+        }
+
+        if (newDuration != m_currentInfo.duration) {
+            m_currentInfo.duration = newDuration;
+        }
+
+        timeline->Release();
     }
 }
 
-void MediaSession::UnregisterEvents()
+bool MediaSession::sendCommand(PlaybackCommand command)
 {
-    if (sessionManager && sessionChangedToken.value != 0) {
-        sessionManager->remove_CurrentSessionChanged(sessionChangedToken);
+    if (!m_currentSession) return false;
+
+    auto session = static_cast<IGlobalSystemMediaTransportControlsSession*>(m_currentSession);
+    IAsyncOperation<bool>* asyncOperation = nullptr;
+    HRESULT hr = E_FAIL;
+
+    switch (command) {
+    case PlaybackCommand::Play:
+        hr = session->TryPlayAsync(&asyncOperation);
+        break;
+    case PlaybackCommand::Pause:
+        hr = session->TryPauseAsync(&asyncOperation);
+        break;
+    case PlaybackCommand::Stop:
+        hr = session->TryStopAsync(&asyncOperation);
+        break;
+    case PlaybackCommand::Next:
+        hr = session->TrySkipNextAsync(&asyncOperation);
+        break;
+    case PlaybackCommand::Previous:
+        hr = session->TrySkipPreviousAsync(&asyncOperation);
+        break;
     }
 
-    if (currentSession) {
-        if (mediaPropsToken.value != 0) {
-            currentSession->remove_MediaPropertiesChanged(mediaPropsToken);
-        }
-        if (playbackInfoToken.value != 0) {
-            currentSession->remove_PlaybackInfoChanged(playbackInfoToken);
-        }
-        if (timelineToken.value != 0) {
-            currentSession->remove_TimelinePropertiesChanged(timelineToken);
-        }
+    if (asyncOperation) {
+        asyncOperation->Release();
     }
+
+    return SUCCEEDED(hr);
+}
+
+void MediaSession::refresh()
+{
+    if (m_currentSession) {
+        fetchPlaybackStatus();
+        fetchMediaProperties();
+        fetchTimelineProperties();
+    } else {
+        // 如果当前没有会话，尝试更新
+        updateCurrentSession();
+    }
+}
+
+QString MediaSession::hStringToString(void* hstring) const
+{
+    if (!hstring) return QString();
+
+    auto hstr = static_cast<HSTRING>(hstring);
+    UINT32 length = 0;
+    PCWSTR str = WindowsGetStringRawBuffer(hstr, &length);
+
+    return QString::fromWCharArray(str, static_cast<int>(length));
+}
+
+qint64 MediaSession::timeSpanToMilliseconds(long long duration) const
+{
+    // Windows TimeSpan单位是100纳秒 (10^-7秒)
+    // 转换为毫秒: duration / 10,000
+    return duration / 10000;
 }

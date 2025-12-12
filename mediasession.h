@@ -2,41 +2,39 @@
 #define MEDIASESSION_H
 
 #include <QObject>
+#include <QString>
+#include <eventtoken.h>
 
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <wrl.h>
-#include <wrl/client.h>
-#include <wrl/wrappers/corewrappers.h>
-#include <windows.media.control.h>
-#include <windows.foundation.h>
-#include <windows.foundation.collections.h>
+// 前向声明Windows接口
+// struct IGlobalSystemMediaTransportControlsSessionManager;
+// struct IGlobalSystemMediaTransportControlsSession;
+// struct IGlobalSystemMediaTransportControlsSessionMediaProperties;
+// struct IGlobalSystemMediaTransportControlsSessionPlaybackInfo;
+// struct IGlobalSystemMediaTransportControlsSessionTimelineProperties;
 
-using namespace Microsoft::WRL;
-using namespace Microsoft::WRL::Wrappers;
-using namespace ABI::Windows::Media::Control;
-
+// 简化的媒体信息结构
 struct MediaInfo {
     QString title;
     QString artist;
-    QString albumTitle;
-    QString thumbnailPath; // 缩略图路径
-    qint64 position = 0;      // 当前播放位置(毫秒)
-    qint64 duration = 0;      // 总时长(毫秒)
-    QString appId;           // 应用标识
+    QString album;
+    qint64 position = 0;    // 毫秒
+    qint64 duration = 0;    // 毫秒
+    QString thumbnailUrl;
+
+    bool isEmpty() const {
+        return title.isEmpty() && artist.isEmpty() && album.isEmpty();
+    }
 };
 
-// 与 ABI::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus 对应
+// 播放状态
 enum class PlaybackStatus {
-    Closed = 0,     // 未播放
-    Opened = 1,     // 已打开但未播放
-    Changing = 2,   // 切换中
-    Stopped = 3,    // 已停止
-    Playing = 4,    // 正在播放
-    Paused = 5      // 已暂停
+    Stopped,
+    Playing,
+    Paused,
+    Changing
 };
 
-// 播放命令枚举
+// 播放控制命令
 enum class PlaybackCommand {
     Play,
     Pause,
@@ -48,70 +46,91 @@ enum class PlaybackCommand {
 class MediaSession : public QObject
 {
     Q_OBJECT
+
 public:
     explicit MediaSession(QObject *parent = nullptr);
     ~MediaSession();
 
-    bool Initialize();
+    // 初始化媒体会话管理器
+    bool initialize();
 
-    MediaInfo GetCurrentMediaInfo();
-    PlaybackStatus GetPlaybackStatus();
-    bool SendPlaybackCommand(PlaybackCommand command);
+    // 获取当前播放的媒体信息
+    MediaInfo currentMediaInfo() const { return m_currentInfo; }
+
+    // 获取当前播放状态
+    PlaybackStatus playbackStatus() const { return m_currentStatus; }
+
+    // 发送播放控制命令
+    bool sendCommand(PlaybackCommand command);
+
+    // 手动刷新媒体信息（事件驱动为主，必要时手动调用）
+    void refresh();
 
 signals:
-    void sessionChanged(const MediaInfo &info);
+    // 媒体信息改变（标题、艺术家等）
+    void mediaInfoChanged(const MediaInfo &info);
+
+    // 播放状态改变（播放/暂停/停止）
     void playbackStatusChanged(PlaybackStatus status);
-    void mediaPropertiesChanged(const MediaInfo &info);
-    void timelineChanged(qint64 position, qint64 duration);
+
+    // 播放位置改变
+    void positionChanged(qint64 position);
+
+    // 媒体会话激活/停用（有应用在播放/无应用在播放）
+    void sessionActiveChanged(bool active);
 
 private:
-    void UpdateCurrentSession();
-    // HRESULT OnSessionChanged(IGlobalSystemMediaTransportControlsSessionManager* sender, ICurrentSessionChangedEventArgs* args);
-    void RegisterSessionEvents();
-    void UnregisterEvents();
-    void PollMediaInfo();
+    // COM接口指针
+    void* m_sessionManager = nullptr;    // IGlobalSystemMediaTransportControlsSessionManager*
+    void* m_currentSession = nullptr;     // IGlobalSystemMediaTransportControlsSession*
 
-    // 回调函数声明为私有静态方法
-    static HRESULT CALLBACK OnSessionChangedStatic(
-        ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSessionManager* sender,
-        IInspectable* args,
-        void* context);
+    // 当前状态
+    MediaInfo m_currentInfo;
+    PlaybackStatus m_currentStatus = PlaybackStatus::Stopped;
 
-    static HRESULT CALLBACK OnMediaPropertiesChangedStatic(
-        ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSession* sender,
-        IInspectable* args,
-        void* context);
+    // 事件回调的Cookie
+    EventRegistrationToken m_sessionChangedCookie = { 0 };
+    EventRegistrationToken m_mediaPropsCookie = { 0 };
+    EventRegistrationToken m_playbackInfoCookie = { 0 };
+    EventRegistrationToken m_timelineCookie = { 0 };
 
-    static HRESULT CALLBACK OnPlaybackInfoChangedStatic(
-        ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSession* sender,
-        IInspectable* args,
-        void* context);
+    // 私有实现方法
+    bool initializeCom();
+    void cleanupCom();
 
-    static HRESULT CALLBACK OnTimelinePropertiesChangedStatic(
-        ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSession* sender,
-        IInspectable* args,
-        void* context);
+    void updateCurrentSession();
+    void cleanupCurrentSession();
 
-    // 实例方法
-    HRESULT OnSessionChanged(
-        ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSessionManager* sender);
-    HRESULT OnMediaPropertiesChanged(
-        ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSession* sender);
-    HRESULT OnPlaybackInfoChanged(
-        ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSession* sender);
-    HRESULT OnTimelinePropertiesChanged(
-        ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSession* sender);
+    bool setupSessionEvents();
+    bool setupMediaEvents();
 
-private:
-    // 核心COM对象
-    ComPtr<ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSessionManager> sessionManager;
-    ComPtr<ABI::Windows::Media::Control::IGlobalSystemMediaTransportControlsSession> currentSession;
+    void fetchMediaProperties();
+    void fetchPlaybackStatus();
+    void fetchTimelineProperties();
 
-    // 事件令牌
-    EventRegistrationToken sessionChangedToken;
-    EventRegistrationToken mediaPropsToken;
-    EventRegistrationToken playbackInfoToken;
-    EventRegistrationToken timelineToken;
+    // 从异步操作获取结果
+    void processMediaPropertiesAsync(void* asyncOp);
+    void processMediaPropertiesResult(void* mediaProperties);
+
+    // 事件处理函数
+    static void __stdcall onSessionChanged(void* sender, void* args, void* context);
+    static void __stdcall onMediaPropertiesChanged(void* sender, void* args, void* context);
+    static void __stdcall onPlaybackInfoChanged(void* sender, void* args, void* context);
+    static void __stdcall onTimelinePropertiesChanged(void* sender, void* args, void* context);
+
+    // 实例方法处理事件
+    void handleSessionChanged();
+    void handleMediaPropertiesChanged();
+    void handlePlaybackInfoChanged();
+    void handleTimelinePropertiesChanged();
+
+    // 工具函数
+    QString hStringToString(void* hstring) const;
+    qint64 timeSpanToMilliseconds(long long duration) const;
+
+    // 禁止复制
+    MediaSession(const MediaSession&) = delete;
+    MediaSession& operator=(const MediaSession&) = delete;
 };
 
 #endif // MEDIASESSION_H
