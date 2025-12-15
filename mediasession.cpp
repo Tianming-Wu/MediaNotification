@@ -5,9 +5,14 @@
 #include <winrt/Windows.Storage.Streams.h>
 #include <string>
 #include <QDebug>
+#include <QDateTime>
 #include <QtConcurrent>
 #include <QPixmap>
 #include <QImage>
+
+// WinRT 使用这个值表示未知/无限时长（直播流等）
+// TimeSpan 单位是 100纳秒，这个值约等于 INT64_MAX / 10000
+static const qint64 UNKNOWN_DURATION_THRESHOLD = 922337203685000LL; // 接近最大值的阈值
 
 using namespace winrt;
 using namespace winrt::Windows::Media::Control;
@@ -355,6 +360,16 @@ void MediaSession::fetchTimelineProperties()
                 qint64 newPosition = timeSpanToMilliseconds(position.count());
                 qint64 newDuration = timeSpanToMilliseconds(endTime.count());
 
+                // 检测未知时长（直播流等）- WinRT 返回接近 INT64_MAX 的值
+                if (newDuration > UNKNOWN_DURATION_THRESHOLD) {
+                    newDuration = 0; // 设为 0 表示未知时长
+                }
+
+                // 更新本地推算变量
+                m_lastFetchedPosition = newPosition;
+                m_lastFetchTime = QDateTime::currentMSecsSinceEpoch();
+                m_lastStatusForPosition = m_currentStatus;
+
                 if (newPosition != m_currentInfo.position) {
                     m_currentInfo.position = newPosition;
                     QMetaObject::invokeMethod(this, [this]() {
@@ -396,6 +411,9 @@ bool MediaSession::sendCommand(PlaybackCommand command)
             case PlaybackCommand::Previous:
                 m_currentSession.TrySkipPreviousAsync();
                 break;
+            case PlaybackCommand::TogglePlayPause:
+                m_currentSession.TryTogglePlayPauseAsync();
+                break;
             }
         }
         catch (const hresult_error &ex) {
@@ -415,6 +433,71 @@ void MediaSession::refresh()
     } else {
         // 如果当前没有会话，尝试更新
         updateCurrentSession();
+    }
+}
+
+
+
+void MediaSession::requestTimelineUpdate()
+{
+    // 在后台线程中异步获取时间线信息
+    QFuture<void> _ = QtConcurrent::run([this]() {
+        updateTimelineInBackground();
+    });
+}
+
+void MediaSession::updateTimelineInBackground()
+{
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    if (!m_currentSession) {
+        return;
+    }
+
+    try {
+        // 获取当前系统时间（用于本地推算）
+        qint64 currentTime = QDateTime::currentMSecsSinceEpoch();
+        
+        // 从 WinRT 获取时间线数据（这可能是缓存的）
+        auto timeline = m_currentSession.GetTimelineProperties();
+        if (timeline) {
+            auto position = timeline.Position();
+            auto endTime = timeline.EndTime();
+            
+            qint64 wrPosition = timeSpanToMilliseconds(position.count());
+            qint64 wrDuration = timeSpanToMilliseconds(endTime.count());
+            
+            // 检测未知时长（直播流等）
+            if (wrDuration > UNKNOWN_DURATION_THRESHOLD) {
+                wrDuration = 0; // 设为 0 表示未知时长
+            }
+            
+            // 如果 WinRT 返回的位置与缓存位置不同，说明有真正的更新
+            if (wrPosition != m_lastFetchedPosition) {
+                m_lastFetchedPosition = wrPosition;
+                m_lastFetchTime = currentTime;
+            } else {
+                // WinRT 返回的位置与上次相同（很可能是缓存）
+                // 使用本地时钟推算新位置
+                if (m_currentStatus == PlaybackStatus::Playing) {
+                    qint64 elapsed = currentTime - m_lastFetchTime;
+                    wrPosition = m_lastFetchedPosition + elapsed;
+                } else {
+                    wrPosition = m_lastFetchedPosition;
+                }
+            }
+            
+            // 更新缓存的信息
+            m_currentInfo.position = wrPosition;
+            m_currentInfo.duration = wrDuration;
+            
+            // 发送信号通知 UI 更新
+            QMetaObject::invokeMethod(this, [this]() {
+                emit currentMediaInfoUpdated(m_currentInfo);
+            }, Qt::QueuedConnection);
+        }
+    }
+    catch (const hresult_error &ex) {
+        qWarning() << "Update timeline in background failed:" << hStringToString(ex.message());
     }
 }
 

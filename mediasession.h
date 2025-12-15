@@ -35,7 +35,8 @@ enum class PlaybackCommand {
     Pause,
     Stop,
     Next,
-    Previous
+    Previous,
+    TogglePlayPause
 };
 
 class MediaSession : public QObject
@@ -49,8 +50,11 @@ public:
     // 初始化媒体会话管理器
     bool initialize();
 
-    // 获取当前播放的媒体信息
+    // 获取当前播放的媒体信息（缓存）
     MediaInfo currentMediaInfo() const { return m_currentInfo; }
+
+    // 异步请求更新时间线信息
+    void requestTimelineUpdate();
 
     // 获取当前播放状态
     PlaybackStatus playbackStatus() const { return m_currentStatus; }
@@ -61,6 +65,9 @@ public:
     // 手动刷新媒体信息（事件驱动为主，必要时手动调用）
     void refresh();
 
+public slots:
+    // 不提供本地切换逻辑，改为直接发送标准切换命令
+
 signals:
     // 媒体信息改变（标题、艺术家等）
     void mediaInfoChanged(const MediaInfo &info);
@@ -70,6 +77,9 @@ signals:
 
     // 播放位置改变
     void positionChanged(qint64 position);
+    
+    // 当前媒体信息更新（包括时间线）
+    void currentMediaInfoUpdated(const MediaInfo &info);
 
     // 媒体会话激活/停用（有应用在播放/无应用在播放）
     void sessionActiveChanged(bool active);
@@ -89,6 +99,11 @@ private:
     winrt::event_token m_playbackInfoToken;
     winrt::event_token m_timelineToken;
 
+    // 本地时间线推算
+    qint64 m_lastFetchedPosition = 0;       // 上次从 WinRT 获取的位置（毫秒）
+    qint64 m_lastFetchTime = 0;              // 上次获取时间（毫秒，自 epoch）
+    PlaybackStatus m_lastStatusForPosition = PlaybackStatus::Stopped;  // 上次获取时的播放状态
+
     // 私有实现方法
     void updateCurrentSession();
     void cleanupCurrentSession();
@@ -99,6 +114,7 @@ private:
     void fetchMediaProperties();
     void fetchPlaybackStatus();
     void fetchTimelineProperties();
+    void updateTimelineInBackground();  // 后台线程中获取时间线，发送信号
 
     // 事件处理函数
     void handleSessionChanged();

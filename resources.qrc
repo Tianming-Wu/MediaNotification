@@ -1,0 +1,15 @@
+<RCC>
+    <qresource prefix="/img">
+        <file>back.png</file>
+        <file>forward.png</file>
+        <file>pause.png</file>
+        <file>play.png</file>
+        <file>skip-backward.png</file>
+        <file>skip-forward.png</file>
+        <file>restart.svg</file>
+        <file>stop.svg</file>
+    </qresource>
+    <qresource prefix="/ico">
+        <file>tray.png</file>
+    </qresource>
+</RCC>

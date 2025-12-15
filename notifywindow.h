@@ -5,8 +5,12 @@
 #include <QPropertyAnimation>
 #include <QTimer>
 #include <QMenu>
+#include <QLabel>
+#include <QSystemTrayIcon>
 
 #include "mediasession.h"
+
+#include <qt_windows.h>
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -28,26 +32,46 @@ public slots:
     void onPositionChanged(qint64 position);
     void onSessionActiveChanged(bool active);
 
+    void shutdown();
+
 protected:
     void showEvent(QShowEvent *e) override;
-    void hideEvent(QHideEvent *e) override;
     void enterEvent(QEnterEvent *e) override;
     void leaveEvent(QEvent *e) override;
+    void hideEvent(QHideEvent *e) override;
 
 private:
+    void setupMouseHook();
+    void removeMouseHook();
+    static LRESULT CALLBACK mouseHookProc(int nCode, WPARAM wParam, LPARAM lParam);
+    void checkMouseProximity(const QPoint &globalPos);
     void showTemporarily();
     void startHideTimer();
+    void updateTimeDisplay(qint64 position, qint64 duration);
+    void setupScrollingText(QLabel *label, QTimer *&timer, const QString &text);
+    static NotifyWindow *s_instance;  // 全局指针用于钩子回调
 
 private:
     Ui::NotifyWindow *ui;
 
     QPropertyAnimation *m_pa_appear, *m_pa_hide;
+    QTimer *m_titleScrollTimer;
+    QTimer *m_artistScrollTimer;
 
     QTimer *m_updateTimer;
     QTimer *m_autoHideTimer;
     QMenu *m_trayMenu;
+    QSystemTrayIcon *m_trayIcon;
 
     MediaSession *m_mediaSession;
     bool m_mouseHovering;
+    
+    // 鼠标靠近边缘检测
+    bool m_mouseNearEdge;
+    HHOOK m_mouseHook;
+    
+    // 缓存的触发区域
+    int m_triggerYMin;
+    int m_triggerYMax;
 };
 #endif // NOTIFYWINDOW_H

@@ -4,30 +4,47 @@
 #include <QScreen>
 #include <QShowEvent>
 #include <QHideEvent>
+#include <windows.h>
+
+// 静态成员初始化
+NotifyWindow *NotifyWindow::s_instance = nullptr;
 
 NotifyWindow::NotifyWindow(QWidget *parent)
     : QMainWindow(parent, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::NoDropShadowWindowHint | Qt::ToolTip)
     , ui(new Ui::NotifyWindow)
     , m_pa_appear(new QPropertyAnimation(this, "geometry", this)), m_pa_hide(new QPropertyAnimation(this, "geometry", this))
-    , m_updateTimer(new QTimer(this)), m_autoHideTimer(new QTimer(this)), m_trayMenu(new QMenu(this))
+    , m_titleScrollTimer(nullptr), m_artistScrollTimer(nullptr)
+    , m_updateTimer(new QTimer(this)), m_autoHideTimer(new QTimer(this))
+    , m_trayMenu(new QMenu(this)), m_trayIcon(new QSystemTrayIcon(this))
     , m_mediaSession(new MediaSession(this))
-    , m_mouseHovering(false)
+    , m_mouseHovering(false), m_mouseNearEdge(false)
 {
     ui->setupUi(this);
     // Property setup
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
-    setAttribute(Qt::WA_QuitOnClose); // Make sure to quit, since this is a tooltip.
+    // setAttribute(Qt::WA_QuitOnClose); // Make sure to quit, since this is a tooltip. (May not worked)
 
     setFocusPolicy(Qt::NoFocus);
     setMouseTracking(true);
     // setFixedSize(600, 200);
+
+    // 保存全局指针用于钩子回调
+    s_instance = this;
+    m_mouseHook = nullptr;
 
     // Calculate hiding status and show status box
     QRect screenRect = QApplication::primaryScreen()->geometry();
     int targetHeight = screenRect.height() * 0.3 - (height() / 2.0);
     QRect showRect = QRect(QPoint(screenRect.width() - width() - 5, targetHeight), size()),
           hideRect = QRect(QPoint(screenRect.width() + 1, targetHeight), size());
+    
+    // 缓存触发区域（基于动画位置）
+    m_triggerYMin = targetHeight;
+    m_triggerYMax = targetHeight + height();
+    
+    // qDebug() << "Trigger zone Y range:" << m_triggerYMin << "to" << m_triggerYMax
+    //          << "(window height:" << height() << ", targetHeight:" << targetHeight << ")";
 
     // Initialize Animation
     m_pa_appear->setStartValue(hideRect); m_pa_appear->setEndValue(showRect);
@@ -36,17 +53,35 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     m_pa_hide->setEasingCurve(QEasingCurve::InQuad);
     m_pa_appear->setDuration(250); m_pa_hide->setDuration(250);
 
+    // 隐藏动画完成后真实隐藏窗口
+    connect(m_pa_hide, &QPropertyAnimation::finished, this, [this]() {
+        QMainWindow::hide();
+    });
+
+    // Initialize Update Timer - 用于定时刷新界面（仅在播放状态且窗口可见时）
+    m_updateTimer->setInterval(200); // 200ms 更新一次
+    connect(m_updateTimer, &QTimer::timeout, this, [this]() {
+        // 请求异步更新时间线信息
+        m_mediaSession->requestTimelineUpdate();
+    });
+
     // Initialize Auto-hide Timer
     m_autoHideTimer->setSingleShot(true);
     m_autoHideTimer->setInterval(2000); // 2 seconds
     connect(m_autoHideTimer, &QTimer::timeout, this, [this]() {
         if (!m_mouseHovering) {
-            hide();
+            m_pa_hide->start();
         }
     });
 
-    // Initialize Menu
-    m_trayMenu->addAction(tr("glob.tray_menu.exit"), this, [this]{ close(); });
+    // Initialize Tray Menu
+    m_trayMenu->addAction(qtTrId("glob.tray_menu.exit"), this, &NotifyWindow::shutdown);
+
+    m_trayIcon->setIcon(QIcon(":/ico/tray.png"));
+    m_trayIcon->setToolTip(qtTrId("glob.tray.tooltip"));
+    m_trayIcon->setContextMenu(m_trayMenu);
+
+    m_trayIcon->show();
 
     // Intialize Media Session
     if(!m_mediaSession->initialize()) {
@@ -59,28 +94,72 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     connect(m_mediaSession, &MediaSession::positionChanged, this, &NotifyWindow::onPositionChanged);
     connect(m_mediaSession, &MediaSession::sessionActiveChanged, this, &NotifyWindow::onSessionActiveChanged);
 
+    // 连接时间线更新信号
+    connect(m_mediaSession, &MediaSession::currentMediaInfoUpdated, this, [this](const MediaInfo &info) {
+        // 只在窗口可见时更新
+        if (!isVisible()) {
+            return;
+        }
+        ui->progressBar->blockSignals(true);
+        ui->progressBar->setValue(info.position);
+        ui->progressBar->blockSignals(false);
+        updateTimeDisplay(info.position, info.duration);
+    });
+
+    // 连接控制按钮
+    connect(ui->pbPausePlay, &QPushButton::clicked, this, [this]{ m_mediaSession->sendCommand(PlaybackCommand::TogglePlayPause); });
+    connect(ui->pbSkipPrevious, &QPushButton::clicked, this, [this]{ m_mediaSession->sendCommand(PlaybackCommand::Previous); });
+    connect(ui->pbSkipNext, &QPushButton::clicked, this, [this]{ m_mediaSession->sendCommand(PlaybackCommand::Next); });
+    connect(ui->pbStop, &QPushButton::clicked, this, [this]{ m_mediaSession->sendCommand(PlaybackCommand::Stop); });
+
     // 不在启动时显示窗口，等待媒体事件触发
+    setupMouseHook();
 }
 
 NotifyWindow::~NotifyWindow()
 {
+    removeMouseHook();
+    s_instance = nullptr;
     delete ui;
 }
 
 void NotifyWindow::onMediaInfoChanged(const MediaInfo &info)
 {
-    // 更新标题、艺术家、专辑等
-    ui->lbName->setText(info.title);
-    // 若有其它标签（如艺术家/专辑），可在此设置，例如：
-    // ui->lbArtist->setText(info.artist);
-    // ui->lbAlbum->setText(info.album);
+    // 更新标题
+    setupScrollingText(ui->lbName, m_titleScrollTimer, info.title.isEmpty() ? qtTrId("glob.info.unknown_title") : info.title);
+
+    // 更新艺术家
+    setupScrollingText(ui->lbAuthor, m_artistScrollTimer, info.artist.isEmpty() ? qtTrId("glob.info.unknown_artist") : info.artist);
 
     // 更新预览图片
     if (!info.thumbnail.isNull()) {
         auto scaled = info.thumbnail.scaled(ui->lbImage->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
         ui->lbImage->setPixmap(scaled);
     } else {
-        ui->lbImage->setText("No content"); // replace with a placeholder image later
+        ui->lbImage->clear();
+        ui->lbImage->setText(qtTrId("glob.info.no_image"));
+    }
+    
+    // 更新进度条范围（如果有时长信息）
+    if (info.duration > 0) {
+        ui->progressBar->setRange(0, info.duration);
+        ui->progressBar->setValue(info.position);
+        ui->progressBar->setEnabled(true);
+    } else {
+        // 未知时长（直播流）- 显示为不确定模式
+        ui->progressBar->setRange(0, 0);
+        ui->progressBar->setEnabled(false);
+    }
+    
+    // 更新时间显示
+    updateTimeDisplay(info.position, info.duration);
+
+    // 重新显示时，若滚动定时器存在且处于停止状态，重启滚动
+    if (m_titleScrollTimer && !m_titleScrollTimer->isActive()) {
+        m_titleScrollTimer->start();
+    }
+    if (m_artistScrollTimer && !m_artistScrollTimer->isActive()) {
+        m_artistScrollTimer->start();
     }
 
     // 媒体信息变化时显示窗口
@@ -89,14 +168,42 @@ void NotifyWindow::onMediaInfoChanged(const MediaInfo &info)
 
 void NotifyWindow::onPlaybackStatusChanged(PlaybackStatus status)
 {
-    // 可根据状态显示/隐藏或更新状态图标
+    // 更新播放/暂停按钮状态
+    switch (status) {
+    case PlaybackStatus::Playing:
+        ui->pbPausePlay->setIcon(QIcon(":/img/pause.png"));  // 暂停图标（播放中）
+        // 播放时无条件启动定时器（窗口隐藏时由 hideEvent 停止）
+        m_updateTimer->start();
+        break;
+    case PlaybackStatus::Paused:
+    case PlaybackStatus::Stopped:
+        ui->pbPausePlay->setIcon(QIcon(":/img/play.png"));  // 播放图标（已暂停）
+        // 暂停/停止时停止定时器
+        m_updateTimer->stop();
+        break;
+    case PlaybackStatus::Changing:
+        ui->pbPausePlay->setIcon(QIcon(":/img/restart.svg"));  // 加载中
+        break;
+    }
+    
     // 播放状态变化时显示窗口
     showTemporarily();
 }
 
 void NotifyWindow::onPositionChanged(qint64 position)
 {
-    // 可在此更新进度条/时间标签
+    // 只在窗口可见时更新界面，避免触发显示
+    if (!isVisible()) {
+        return;
+    }
+    
+    // 更新进度条
+    ui->progressBar->blockSignals(true);  // 防止触发 valueChanged 信号
+    ui->progressBar->setValue(position);
+    ui->progressBar->blockSignals(false);
+    
+    // 更新时间显示
+    updateTimeDisplay(position, m_mediaSession->currentMediaInfo().duration);
 }
 
 void NotifyWindow::onSessionActiveChanged(bool active)
@@ -104,18 +211,57 @@ void NotifyWindow::onSessionActiveChanged(bool active)
     // 可根据会话激活与否调整显示
 }
 
+void NotifyWindow::shutdown()
+{
+    close();
+    QApplication::exit();
+}
+
 void NotifyWindow::showEvent(QShowEvent *e)
 {
     QMainWindow::showEvent(e);
     m_pa_appear->start();
     startHideTimer();
-}
+    
+    // 立即刷新一次所有信息，确保显示正确
+    const MediaInfo &info = m_mediaSession->currentMediaInfo();
+    ui->lbName->setText(info.title.isEmpty() ? qtTrId("glob.info.unknown_title") : info.title);
+    ui->lbAuthor->setText(info.artist.isEmpty() ? qtTrId("glob.info.unknown_artist") : info.artist);
+    
+    if (!info.thumbnail.isNull()) {
+        auto scaled = info.thumbnail.scaled(ui->lbImage->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        ui->lbImage->setPixmap(scaled);
+    }
+    
+    if (info.duration > 0) {
+        ui->progressBar->setRange(0, info.duration);
+        ui->progressBar->setValue(info.position);
+        ui->progressBar->setEnabled(true);
+    } else {
+        ui->progressBar->setEnabled(false);
+    }
+    updateTimeDisplay(info.position, info.duration);
+    
+    // 更新播放状态并根据状态决定是否启动定时器
+    PlaybackStatus status = m_mediaSession->playbackStatus();
+    switch (status) {
+    case PlaybackStatus::Playing:
+        ui->pbPausePlay->setIcon(QIcon(":/img/pause.png"));
+        // 播放状态下启动定时器
+        m_updateTimer->start();
+        break;
+    case PlaybackStatus::Paused:
+    case PlaybackStatus::Stopped:
+        ui->pbPausePlay->setIcon(QIcon(":/img/play.png"));
+        // 暂停/停止时确保定时器关闭
+        m_updateTimer->stop();
+        break;
+    case PlaybackStatus::Changing:
+        ui->pbPausePlay->setIcon(QIcon(":/img/restart.svg"));
+        break;
+    }
 
-void NotifyWindow::hideEvent(QHideEvent *e)
-{
-    e->ignore();
-    m_pa_hide->start();
-    QTimer::singleShot(360, this, [this]{ QMainWindow::hide(); });
+    m_mediaSession->requestTimelineUpdate();
 }
 
 void NotifyWindow::enterEvent(QEnterEvent *e)
@@ -130,6 +276,15 @@ void NotifyWindow::leaveEvent(QEvent *e)
     QMainWindow::leaveEvent(e);
     m_mouseHovering = false;
     startHideTimer();
+}
+
+void NotifyWindow::hideEvent(QHideEvent *e)
+{
+    QMainWindow::hideEvent(e);
+    // 窗口隐藏时停止更新定时器
+    m_updateTimer->stop();
+    if (m_titleScrollTimer) m_titleScrollTimer->stop();
+    if (m_artistScrollTimer) m_artistScrollTimer->stop();
 }
 
 void NotifyWindow::showTemporarily()
@@ -147,4 +302,155 @@ void NotifyWindow::startHideTimer()
     if (!m_mouseHovering && isVisible()) {
         m_autoHideTimer->start();
     }
+}
 
+void NotifyWindow::updateTimeDisplay(qint64 position, qint64 duration)
+{
+    auto formatTime = [](qint64 ms) -> QString {
+        qint64 totalSeconds = ms / 1000;
+        qint64 hours = totalSeconds / 3600;
+        qint64 minutes = (totalSeconds % 3600) / 60;
+        qint64 seconds = totalSeconds % 60;
+
+        if (hours > 0) {
+            return QString("%1:%2:%3")
+                .arg(hours)
+                .arg(minutes, 2, 10, QChar('0'))
+                .arg(seconds, 2, 10, QChar('0'));
+        } else {
+            return QString("%1:%2")
+                .arg(minutes)
+                .arg(seconds, 2, 10, QChar('0'));
+        }
+    };
+    
+    QString timeText;
+    if (duration > 0) {
+        timeText = QString("%1 / %2").arg(formatTime(position), formatTime(duration));
+    } else {
+        // 未知时长（直播流或特殊文件）
+        timeText = formatTime(position) + " / LIVE";
+    }
+    
+    ui->lbTimeInfo->setText(timeText);
+}
+
+void NotifyWindow::setupMouseHook()
+{
+    if (!m_mouseHook) {
+        m_mouseHook = SetWindowsHookEx(WH_MOUSE_LL, mouseHookProc, nullptr, 0);
+        if (!m_mouseHook) {
+            qWarning() << "Failed to install mouse hook";
+        }
+    }
+}
+
+void NotifyWindow::removeMouseHook()
+{
+    if (m_mouseHook) {
+        UnhookWindowsHookEx(m_mouseHook);
+        m_mouseHook = nullptr;
+    }
+}
+
+LRESULT CALLBACK NotifyWindow::mouseHookProc(int nCode, WPARAM wParam, LPARAM lParam)
+{
+    if (nCode >= 0 && s_instance && wParam == WM_MOUSEMOVE) {
+        MSLLHOOKSTRUCT *pMouseStruct = reinterpret_cast<MSLLHOOKSTRUCT*>(lParam);
+        QPoint globalPos(pMouseStruct->pt.x, pMouseStruct->pt.y);
+        s_instance->checkMouseProximity(globalPos);
+    }
+    return CallNextHookEx(nullptr, nCode, wParam, lParam);
+}
+
+void NotifyWindow::checkMouseProximity(const QPoint &globalPos)
+{
+    QRect screenRect = QApplication::primaryScreen()->geometry();
+    QScreen *screen = QApplication::primaryScreen();
+    
+    // 获取 DPI 缩放因子，将逻辑坐标转换为物理坐标
+    qreal dpiRatio = screen->devicePixelRatio();
+    int screenRightPhysical = screenRect.right() * dpiRatio;
+    int triggerYMinPhysical = m_triggerYMin * dpiRatio;
+    int triggerYMaxPhysical = m_triggerYMax * dpiRatio;
+    
+    bool inYRange = globalPos.y() >= triggerYMinPhysical && globalPos.y() <= triggerYMaxPhysical;
+    
+    // 检查 X 坐标：必须在屏幕最右边（允许 5px 容差）
+    bool atRightEdge = globalPos.x() >= screenRightPhysical - 5;
+    
+    bool shouldBeNearEdge = inYRange && atRightEdge;
+    
+    // 调试输出
+    // qDebug() << "Mouse:" << globalPos 
+    //          << "InYRange:" << inYRange << "(" << triggerYMinPhysical << "-" << triggerYMaxPhysical << ")"
+    //          << "AtRightEdge:" << atRightEdge << "(screen right physical:" << screenRightPhysical << ")"
+    //          << "DPI ratio:" << dpiRatio
+    //          << "ShouldShow:" << shouldBeNearEdge;
+
+    // 状态变化时触发显示
+    if (shouldBeNearEdge && !m_mouseNearEdge) {
+        m_mouseNearEdge = true;
+        // qDebug() << ">>> Mouse entered trigger zone";
+        showTemporarily();
+    } else if (!shouldBeNearEdge && m_mouseNearEdge) {
+        m_mouseNearEdge = false;
+        // qDebug() << ">>> Mouse left trigger zone";
+    }
+}
+
+void NotifyWindow::setupScrollingText(QLabel *label, QTimer *&timer, const QString &text)
+{
+    // 设置文本
+    label->setText(text);
+    label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+
+    // 停止并删除旧定时器
+    if (timer) {
+        timer->stop();
+        timer->deleteLater();
+        timer = nullptr;
+    }
+    
+    // 重置 indent
+    label->setIndent(0);
+    
+    // 计算文本宽度
+    QFontMetrics fm(label->font());
+    int textWidth = fm.horizontalAdvance(text);
+    int labelWidth = label->width();
+    
+    // 如果文本超出标签宽度，创建滚动动画
+    if (textWidth > labelWidth) {
+        // 文本滚动：通过周期性改变显示内容来实现跑马灯
+        // 构造一个带空格的循环字符串，提升滚动平滑度
+        QString spacedText = text + QStringLiteral("   ");
+        timer = new QTimer(this);
+        timer->setInterval(160); // 放慢一倍
+
+        connect(timer, &QTimer::timeout, this, [label, timer, spacedText, labelWidth, idx = 0]() mutable {
+            if (!timer) return;
+            if (spacedText.isEmpty()) return;
+
+            // 控制滚动步长为1字符
+            if (idx >= spacedText.size()) {
+                idx = 0;
+                timer->stop();
+                QTimer::singleShot(1000, timer, [timer]() {
+                    if (timer && timer->isActive() == false) timer->start();
+                });
+                return; // 本次不更新文本，等待暂停结束后继续
+            }
+
+            QString view = spacedText.mid(idx) + spacedText.left(idx);
+            // 不使用省略号，直接让 QLabel 自行裁剪
+            label->setText(view);
+
+            idx += 1;
+        });
+
+        QTimer::singleShot(300, timer, [timer]() {
+            if (timer) timer->start();
+        });
+    }
+}

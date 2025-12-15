@@ -11,12 +11,21 @@
    </rect>
   </property>
   <property name="windowTitle">
-   <string>NotifyWindow</string>
+   <string notr="true">NotifyWindow</string>
   </property>
   <property name="styleSheet">
    <string notr="true">#centralwidget {
-	border-radius: 15px;
-	background: rgba(240, 240, 240, 190);
+    border-radius: 15px;
+    background: rgba(240, 240, 240, 190);
+}
+
+QPushButton {
+    border-radius: 14px;
+    background: transparent;
+}
+
+QPushButton:hover {
+    background: rgba(255, 255, 255, 180);
 }</string>
   </property>
   <widget class="QWidget" name="centralwidget">
@@ -30,13 +39,13 @@
      </rect>
     </property>
     <property name="text">
-     <string>Label</string>
+     <string/>
     </property>
     <property name="alignment">
      <set>Qt::AlignmentFlag::AlignCenter</set>
     </property>
    </widget>
-   <widget class="QLabel" name="label_2">
+   <widget class="QLabel" name="lbAuthor">
     <property name="geometry">
      <rect>
       <x>170</x>
@@ -46,7 +55,7 @@
      </rect>
     </property>
     <property name="text">
-     <string>Label</string>
+     <string/>
     </property>
     <property name="alignment">
      <set>Qt::AlignmentFlag::AlignCenter</set>
@@ -68,8 +77,117 @@
      <set>Qt::AlignmentFlag::AlignCenter</set>
     </property>
    </widget>
+   <widget class="QPushButton" name="pbRepeat">
+    <property name="geometry">
+     <rect>
+      <x>138</x>
+      <y>68</y>
+      <width>28</width>
+      <height>28</height>
+     </rect>
+    </property>
+    <property name="text">
+     <string/>
+    </property>
+   </widget>
+   <widget class="QPushButton" name="pbSkipPrevious">
+    <property name="geometry">
+     <rect>
+      <x>168</x>
+      <y>68</y>
+      <width>28</width>
+      <height>28</height>
+     </rect>
+    </property>
+    <property name="text">
+     <string/>
+    </property>
+    <property name="icon">
+     <iconset resource="resources.qrc">
+      <normaloff>:/img/skip-backward.png</normaloff>:/img/skip-backward.png</iconset>
+    </property>
+   </widget>
+   <widget class="QPushButton" name="pbPausePlay">
+    <property name="geometry">
+     <rect>
+      <x>218</x>
+      <y>68</y>
+      <width>28</width>
+      <height>28</height>
+     </rect>
+    </property>
+    <property name="text">
+     <string/>
+    </property>
+    <property name="icon">
+     <iconset resource="resources.qrc">
+      <normaloff>:/img/play.png</normaloff>:/img/play.png</iconset>
+    </property>
+   </widget>
+   <widget class="QPushButton" name="pbSkipNext">
+    <property name="geometry">
+     <rect>
+      <x>268</x>
+      <y>68</y>
+      <width>28</width>
+      <height>28</height>
+     </rect>
+    </property>
+    <property name="text">
+     <string/>
+    </property>
+    <property name="icon">
+     <iconset resource="resources.qrc">
+      <normaloff>:/img/skip-forward.png</normaloff>:/img/skip-forward.png</iconset>
+    </property>
+   </widget>
+   <widget class="QPushButton" name="pbStop">
+    <property name="geometry">
+     <rect>
+      <x>298</x>
+      <y>68</y>
+      <width>28</width>
+      <height>28</height>
+     </rect>
+    </property>
+    <property name="text">
+     <string/>
+    </property>
+    <property name="icon">
+     <iconset resource="resources.qrc">
+      <normaloff>:/img/stop.svg</normaloff>:/img/stop.svg</iconset>
+    </property>
+   </widget>
+   <widget class="QSlider" name="progressBar">
+    <property name="geometry">
+     <rect>
+      <x>140</x>
+      <y>100</y>
+      <width>191</width>
+      <height>16</height>
+     </rect>
+    </property>
+    <property name="orientation">
+     <enum>Qt::Orientation::Horizontal</enum>
+    </property>
+   </widget>
+   <widget class="QLabel" name="lbTimeInfo">
+    <property name="geometry">
+     <rect>
+      <x>140</x>
+      <y>120</y>
+      <width>121</width>
+      <height>16</height>
+     </rect>
+    </property>
+    <property name="text">
+     <string/>
+    </property>
+   </widget>
   </widget>
  </widget>
- <resources/>
+ <resources>
+  <include location="resources.qrc"/>
+ </resources>
  <connections/>
 </ui>
