@@ -75,6 +75,8 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     });
 
     // Initialize Tray Menu
+    QAction *_temp_alwshow_ = m_trayMenu->addAction(qtTrId("glob.tray_menu.always_show"), this, &NotifyWindow::setAlwaysShow);
+    _temp_alwshow_->setCheckable(true);
     m_trayMenu->addAction(qtTrId("glob.tray_menu.exit"), this, &NotifyWindow::shutdown);
 
     m_trayIcon->setIcon(QIcon(":/ico/tray.png"));
@@ -123,13 +125,30 @@ NotifyWindow::~NotifyWindow()
     delete ui;
 }
 
+void NotifyWindow::setAlwaysShow(bool enabled)
+{
+    m_alwaysShow = enabled;
+    if (m_alwaysShow) {
+        // 关闭自动隐藏计时器，并在有媒体时保持显示
+        m_autoHideTimer->stop();
+        if (!isVisible()) {
+            show();
+        }
+    } else {
+        // 恢复自动隐藏策略：如果不在悬停则启动计时器
+        startHideTimer();
+    }
+}
+
 void NotifyWindow::onMediaInfoChanged(const MediaInfo &info)
 {
     // 更新标题
-    setupScrollingText(ui->lbName, m_titleScrollTimer, info.title.isEmpty() ? qtTrId("glob.info.unknown_title") : info.title);
+    m_titleScrollIndex = 0; // 新文本从头开始
+    setupScrollingText(ui->lbName, m_titleScrollTimer, info.title.isEmpty() ? qtTrId("glob.info.unknown_title") : info.title, m_titleScrollIndex);
 
     // 更新艺术家
-    setupScrollingText(ui->lbAuthor, m_artistScrollTimer, info.artist.isEmpty() ? qtTrId("glob.info.unknown_artist") : info.artist);
+    m_artistScrollIndex = 0;
+    setupScrollingText(ui->lbAuthor, m_artistScrollTimer, info.artist.isEmpty() ? qtTrId("glob.info.unknown_artist") : info.artist, m_artistScrollIndex);
 
     // 更新预览图片
     if (!info.thumbnail.isNull()) {
@@ -261,6 +280,9 @@ void NotifyWindow::showEvent(QShowEvent *e)
         break;
     }
 
+    if(m_titleScrollTimer) m_titleScrollTimer->start();
+    if(m_artistScrollTimer) m_artistScrollTimer->start();
+
     m_mediaSession->requestTimelineUpdate();
 }
 
@@ -299,6 +321,11 @@ void NotifyWindow::showTemporarily()
 
 void NotifyWindow::startHideTimer()
 {
+    if (m_alwaysShow) {
+        // 始终显示模式下不启动自动隐藏
+        m_autoHideTimer->stop();
+        return;
+    }
     if (!m_mouseHovering && isVisible()) {
         m_autoHideTimer->start();
     }
@@ -329,7 +356,7 @@ void NotifyWindow::updateTimeDisplay(qint64 position, qint64 duration)
         timeText = QString("%1 / %2").arg(formatTime(position), formatTime(duration));
     } else {
         // 未知时长（直播流或特殊文件）
-        timeText = formatTime(position) + " / LIVE";
+        timeText = formatTime(position) + " / --:--";
     }
     
     ui->lbTimeInfo->setText(timeText);
@@ -399,7 +426,7 @@ void NotifyWindow::checkMouseProximity(const QPoint &globalPos)
     }
 }
 
-void NotifyWindow::setupScrollingText(QLabel *label, QTimer *&timer, const QString &text)
+void NotifyWindow::setupScrollingText(QLabel *label, QTimer *&timer, const QString &text, int &index)
 {
     // 设置文本
     label->setText(text);
@@ -428,13 +455,15 @@ void NotifyWindow::setupScrollingText(QLabel *label, QTimer *&timer, const QStri
         timer = new QTimer(this);
         timer->setInterval(160); // 放慢一倍
 
-        connect(timer, &QTimer::timeout, this, [label, timer, spacedText, labelWidth, idx = 0]() mutable {
+        // 使用外部索引以便在隐藏/显示后继续
+        int *idxPtr = &index;
+        connect(timer, &QTimer::timeout, this, [label, timer, spacedText, labelWidth, idxPtr]() mutable {
             if (!timer) return;
             if (spacedText.isEmpty()) return;
 
             // 控制滚动步长为1字符
-            if (idx >= spacedText.size()) {
-                idx = 0;
+            if (*idxPtr >= spacedText.size()) {
+                *idxPtr = 0;
                 timer->stop();
                 QTimer::singleShot(1000, timer, [timer]() {
                     if (timer && timer->isActive() == false) timer->start();
@@ -442,11 +471,11 @@ void NotifyWindow::setupScrollingText(QLabel *label, QTimer *&timer, const QStri
                 return; // 本次不更新文本，等待暂停结束后继续
             }
 
-            QString view = spacedText.mid(idx) + spacedText.left(idx);
+            QString view = spacedText.mid(*idxPtr) + spacedText.left(*idxPtr);
             // 不使用省略号，直接让 QLabel 自行裁剪
             label->setText(view);
 
-            idx += 1;
+            (*idxPtr) += 1;
         });
 
         QTimer::singleShot(300, timer, [timer]() {
