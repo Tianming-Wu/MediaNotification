@@ -13,7 +13,7 @@ NotifyWindow *NotifyWindow::s_instance = nullptr;
 
 NotifyWindow::NotifyWindow(QWidget *parent)
     : QMainWindow(parent, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::NoDropShadowWindowHint | Qt::ToolTip)
-    , ui(new Ui::NotifyWindow)
+    , ui(new Ui::NotifyWindow), settings(QSettings(QApplication::applicationDirPath()+"/MediaNotification.ini", QSettings::IniFormat))
     , m_pa_appear(new QPropertyAnimation(this, "geometry", this)), m_pa_hide(new QPropertyAnimation(this, "geometry", this))
     , m_titleScrollTimer(nullptr), m_artistScrollTimer(nullptr)
     , m_updateTimer(new QTimer(this)), m_autoHideTimer(new QTimer(this))
@@ -96,11 +96,14 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     // Initialize Tray Menu
     QAction *_temp_dsshowu_ = m_trayMenu->addAction(qtTrId("glob.tray_menu.dont_show_on_update"), this, [this](bool checked) {
         m_dontShowOnUpdate = checked;
+        settings.setValue("App/DontShowOnUpdate", checked);
     });
     _temp_dsshowu_->setCheckable(true);
+    _temp_dsshowu_->setChecked(settings.value("App/DontShowOnUpdate", false).toBool());
 
     QAction *_temp_alwshow_ = m_trayMenu->addAction(qtTrId("glob.tray_menu.always_show"), this, &NotifyWindow::setAlwaysShow);
     _temp_alwshow_->setCheckable(true);
+    _temp_alwshow_->setChecked(settings.value("App/AlwaysShow", false).toBool());
 
     m_trayMenu->addAction(qtTrId("glob.tray_menu.exit"), this, &NotifyWindow::shutdown);
 
@@ -153,6 +156,7 @@ NotifyWindow::~NotifyWindow()
 void NotifyWindow::setAlwaysShow(bool enabled)
 {
     m_alwaysShow = enabled;
+    settings.setValue("App/AlwaysShow", enabled);
     if (m_alwaysShow) {
         // 关闭自动隐藏计时器，并在有媒体时保持显示
         m_autoHideTimer->stop();

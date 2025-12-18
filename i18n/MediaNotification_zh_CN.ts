@@ -9,34 +9,34 @@
         <translation>更新时不弹出</translation>
     </message>
     <message id="glob.tray_menu.always_show">
-        <location filename="../notifywindow.cpp" line="102"/>
+        <location filename="../notifywindow.cpp" line="104"/>
         <source></source>
         <translation>总是显示</translation>
     </message>
     <message id="glob.tray_menu.exit">
-        <location filename="../notifywindow.cpp" line="105"/>
+        <location filename="../notifywindow.cpp" line="108"/>
         <source></source>
         <translation>退出</translation>
     </message>
     <message id="glob.tray.tooltip">
-        <location filename="../notifywindow.cpp" line="108"/>
+        <location filename="../notifywindow.cpp" line="111"/>
         <source></source>
         <translation>MediaNotification</translation>
     </message>
     <message id="glob.info.unknown_title">
-        <location filename="../notifywindow.cpp" line="183"/>
-        <location filename="../notifywindow.cpp" line="283"/>
+        <location filename="../notifywindow.cpp" line="187"/>
+        <location filename="../notifywindow.cpp" line="287"/>
         <source></source>
         <translation>未知标题</translation>
     </message>
     <message id="glob.info.unknown_artist">
-        <location filename="../notifywindow.cpp" line="187"/>
-        <location filename="../notifywindow.cpp" line="284"/>
+        <location filename="../notifywindow.cpp" line="191"/>
+        <location filename="../notifywindow.cpp" line="288"/>
         <source></source>
         <translation>未知艺术家</translation>
     </message>
     <message id="glob.info.no_image">
-        <location filename="../notifywindow.cpp" line="195"/>
+        <location filename="../notifywindow.cpp" line="199"/>
         <source></source>
         <translation>无预览</translation>
     </message>

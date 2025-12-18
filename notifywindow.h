@@ -7,6 +7,7 @@
 #include <QMenu>
 #include <QLabel>
 #include <QSystemTrayIcon>
+#include <QSettings>
 
 #include "mediasession.h"
 
@@ -55,6 +56,8 @@ private:
 
 private:
     Ui::NotifyWindow *ui;
+
+    QSettings settings;
 
     QPropertyAnimation *m_pa_appear, *m_pa_hide;
     QTimer *m_titleScrollTimer;
