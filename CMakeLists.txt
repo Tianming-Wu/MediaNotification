@@ -16,6 +16,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(QT NAMES Qt6 REQUIRED Core COMPONENTS Widgets LinguistTools Concurrent)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets LinguistTools Concurrent)
+# find_package(AcrylicEffect REQUIRED) # not a package yet
 
 set(TS_FILES
     i18n/MediaNotification_zh_CN.ts
@@ -46,6 +47,7 @@ qt6_add_translations(MediaNotification
 )
 
 target_link_libraries(MediaNotification PRIVATE Qt6::Core Qt6::Widgets Qt::Concurrent)
+target_link_libraries(MediaNotification PRIVATE AcrylicEffect) # Blur behind api
 
 # Windows Runtime (WinRT) 支持
 # 添加Windows Runtime支持

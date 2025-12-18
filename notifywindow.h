@@ -26,6 +26,7 @@ public:
     NotifyWindow(QWidget *parent = nullptr);
     ~NotifyWindow();
     void setAlwaysShow(bool enabled);
+    void setAcrylicEnabled(bool enabled);
 
 public slots:
     void onMediaInfoChanged(const MediaInfo &info);
@@ -46,7 +47,7 @@ private:
     void removeMouseHook();
     static LRESULT CALLBACK mouseHookProc(int nCode, WPARAM wParam, LPARAM lParam);
     void checkMouseProximity(const QPoint &globalPos);
-    void showTemporarily();
+    void showTemporarily(bool force = false);
     void startHideTimer();
     void updateTimeDisplay(qint64 position, qint64 duration);
     void setupScrollingText(QLabel *label, QTimer *&timer, const QString &text, int &index);
@@ -68,6 +69,7 @@ private:
 
     MediaSession *m_mediaSession;
     bool m_mouseHovering;
+    bool m_dontShowOnUpdate = false; // 禁止显示（不自动弹出）
     bool m_alwaysShow = false; // 始终显示（有媒体时不自动隐藏）
     
     // 鼠标靠近边缘检测

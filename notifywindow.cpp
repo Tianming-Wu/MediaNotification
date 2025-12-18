@@ -6,6 +6,8 @@
 #include <QHideEvent>
 #include <windows.h>
 
+#include "acrylicEffect.h"
+
 // 静态成员初始化
 NotifyWindow *NotifyWindow::s_instance = nullptr;
 
@@ -23,11 +25,28 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     // Property setup
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
-    // setAttribute(Qt::WA_QuitOnClose); // Make sure to quit, since this is a tooltip. (May not worked)
+    
+    // 设置默认样式
+    ui->centralwidget->setStyleSheet("#centralwidget { border-radius: 8px; background: rgba(255,255,255,2); }");
+
+    // ui->centralwidget->setAttribute(Qt::WA_NoSystemBackground, true);
+    // ui->centralwidget->setAttribute(Qt::WA_PaintOnScreen, false);
+    ui->centralwidget->setAttribute(Qt::WA_TranslucentBackground);
 
     setFocusPolicy(Qt::NoFocus);
     setMouseTracking(true);
     // setFixedSize(600, 200);
+
+    // launch acrylic Effect
+    if(!SetAcrylicEffect((HWND)this->winId(), EffectType_Acrylic, Corner_Round)) {
+        qWarning() << "Failed to launch Acrylic Effect, fallback to default transparency" << GetLastError();
+        setAcrylicEnabled(false); // fallback
+    }
+
+    // fallback when power saving is on
+    SetBlurModeChangeCallback([this](bool inPowerSaving) {
+        setAcrylicEnabled(!inPowerSaving);
+    });
 
     // 保存全局指针用于钩子回调
     s_instance = this;
@@ -75,8 +94,14 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     });
 
     // Initialize Tray Menu
+    QAction *_temp_dsshowu_ = m_trayMenu->addAction(qtTrId("glob.tray_menu.dont_show_on_update"), this, [this](bool checked) {
+        m_dontShowOnUpdate = checked;
+    });
+    _temp_dsshowu_->setCheckable(true);
+
     QAction *_temp_alwshow_ = m_trayMenu->addAction(qtTrId("glob.tray_menu.always_show"), this, &NotifyWindow::setAlwaysShow);
     _temp_alwshow_->setCheckable(true);
+
     m_trayMenu->addAction(qtTrId("glob.tray_menu.exit"), this, &NotifyWindow::shutdown);
 
     m_trayIcon->setIcon(QIcon(":/ico/tray.png"));
@@ -140,6 +165,17 @@ void NotifyWindow::setAlwaysShow(bool enabled)
     }
 }
 
+void NotifyWindow::setAcrylicEnabled(bool enabled)
+{
+    if (enabled) {
+        // Acrylic 模式：透明背景，不干扰系统效果
+        ui->centralwidget->setStyleSheet("#centralwidget { border-radius: 8px; background: rgba(255,255,255,2); }");
+    } else {
+        // 回落模式：半透明灰色背景
+        ui->centralwidget->setStyleSheet("#centralwidget { border-radius: 8px; background: rgba(240,240,240,190); }");
+    }
+}
+
 void NotifyWindow::onMediaInfoChanged(const MediaInfo &info)
 {
     // 更新标题
@@ -181,8 +217,8 @@ void NotifyWindow::onMediaInfoChanged(const MediaInfo &info)
         m_artistScrollTimer->start();
     }
 
-    // 媒体信息变化时显示窗口
-    showTemporarily();
+    // 媒体信息变化时显示窗口（强制显示，因为是切换媒体）
+    showTemporarily(true);
 }
 
 void NotifyWindow::onPlaybackStatusChanged(PlaybackStatus status)
@@ -205,8 +241,8 @@ void NotifyWindow::onPlaybackStatusChanged(PlaybackStatus status)
         break;
     }
     
-    // 播放状态变化时显示窗口
-    showTemporarily();
+    // 播放状态变化时显示窗口（不强制，受 m_dontShowOnUpdate 控制）
+    showTemporarily(false);
 }
 
 void NotifyWindow::onPositionChanged(qint64 position)
@@ -309,8 +345,13 @@ void NotifyWindow::hideEvent(QHideEvent *e)
     if (m_artistScrollTimer) m_artistScrollTimer->stop();
 }
 
-void NotifyWindow::showTemporarily()
+void NotifyWindow::showTemporarily(bool force)
 {
+    // 如果 m_dontShowOnUpdate 启用且非强制显示，则跳过
+    if (m_dontShowOnUpdate && !force) {
+        return;
+    }
+    
     if (!isVisible()) {
         show();
     } else {
@@ -419,7 +460,7 @@ void NotifyWindow::checkMouseProximity(const QPoint &globalPos)
     if (shouldBeNearEdge && !m_mouseNearEdge) {
         m_mouseNearEdge = true;
         // qDebug() << ">>> Mouse entered trigger zone";
-        showTemporarily();
+        showTemporarily(true);  // 鼠标靠近始终强制显示
     } else if (!shouldBeNearEdge && m_mouseNearEdge) {
         m_mouseNearEdge = false;
         // qDebug() << ">>> Mouse left trigger zone";

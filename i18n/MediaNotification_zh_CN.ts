@@ -3,35 +3,40 @@
 <TS version="2.1" language="zh_CN">
 <context>
     <name></name>
+    <message id="glob.tray_menu.dont_show_on_update">
+        <location filename="../notifywindow.cpp" line="97"/>
+        <source></source>
+        <translation>更新时不弹出</translation>
+    </message>
     <message id="glob.tray_menu.always_show">
-        <location filename="../notifywindow.cpp" line="78"/>
+        <location filename="../notifywindow.cpp" line="102"/>
         <source></source>
         <translation>总是显示</translation>
     </message>
     <message id="glob.tray_menu.exit">
-        <location filename="../notifywindow.cpp" line="80"/>
+        <location filename="../notifywindow.cpp" line="105"/>
         <source></source>
         <translation>退出</translation>
     </message>
     <message id="glob.tray.tooltip">
-        <location filename="../notifywindow.cpp" line="83"/>
+        <location filename="../notifywindow.cpp" line="108"/>
         <source></source>
         <translation>MediaNotification</translation>
     </message>
     <message id="glob.info.unknown_title">
-        <location filename="../notifywindow.cpp" line="147"/>
-        <location filename="../notifywindow.cpp" line="247"/>
+        <location filename="../notifywindow.cpp" line="183"/>
+        <location filename="../notifywindow.cpp" line="283"/>
         <source></source>
         <translation>未知标题</translation>
     </message>
     <message id="glob.info.unknown_artist">
-        <location filename="../notifywindow.cpp" line="151"/>
-        <location filename="../notifywindow.cpp" line="248"/>
+        <location filename="../notifywindow.cpp" line="187"/>
+        <location filename="../notifywindow.cpp" line="284"/>
         <source></source>
         <translation>未知艺术家</translation>
     </message>
     <message id="glob.info.no_image">
-        <location filename="../notifywindow.cpp" line="159"/>
+        <location filename="../notifywindow.cpp" line="195"/>
         <source></source>
         <translation>无预览</translation>
     </message>
