@@ -24,19 +24,19 @@
         <translation>MediaNotification</translation>
     </message>
     <message id="glob.info.unknown_title">
-        <location filename="../notifywindow.cpp" line="186"/>
-        <location filename="../notifywindow.cpp" line="286"/>
+        <location filename="../notifywindow.cpp" line="183"/>
+        <location filename="../notifywindow.cpp" line="267"/>
         <source></source>
         <translation>未知标题</translation>
     </message>
     <message id="glob.info.unknown_artist">
-        <location filename="../notifywindow.cpp" line="190"/>
-        <location filename="../notifywindow.cpp" line="287"/>
+        <location filename="../notifywindow.cpp" line="187"/>
+        <location filename="../notifywindow.cpp" line="268"/>
         <source></source>
         <translation>未知艺术家</translation>
     </message>
     <message id="glob.info.no_image">
-        <location filename="../notifywindow.cpp" line="198"/>
+        <location filename="../notifywindow.cpp" line="195"/>
         <source></source>
         <translation>无预览</translation>
     </message>
