@@ -94,10 +94,12 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     });
     _temp_dsshowu_->setCheckable(true);
     _temp_dsshowu_->setChecked(settings.value("App/DontShowOnUpdate", false).toBool());
+    m_dontShowOnUpdate = _temp_dsshowu_->isChecked();
 
     QAction *_temp_alwshow_ = m_trayMenu->addAction(qtTrId("glob.tray_menu.always_show"), this, &NotifyWindow::setAlwaysShow);
     _temp_alwshow_->setCheckable(true);
     _temp_alwshow_->setChecked(settings.value("App/AlwaysShow", false).toBool());
+    m_alwaysShow = _temp_alwshow_->isChecked();
 
     m_trayMenu->addAction(qtTrId("glob.tray_menu.exit"), this, &NotifyWindow::shutdown);
 
