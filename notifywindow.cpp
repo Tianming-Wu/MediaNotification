@@ -6,7 +6,7 @@
 #include <QHideEvent>
 #include <windows.h>
 
-#include "acrylicEffect.h"
+#include <WindowsVisualEffect/visualEffect.h>
 
 // 静态成员初始化
 NotifyWindow *NotifyWindow::s_instance = nullptr;
@@ -22,16 +22,10 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     , m_mouseHovering(false), m_mouseNearEdge(false)
 {
     ui->setupUi(this);
+
     // Property setup
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
-    
-    // 设置默认样式
-    ui->centralwidget->setStyleSheet("#centralwidget { border-radius: 8px; background: rgba(255,255,255,2); }");
-
-    // ui->centralwidget->setAttribute(Qt::WA_NoSystemBackground, true);
-    // ui->centralwidget->setAttribute(Qt::WA_PaintOnScreen, false);
-    ui->centralwidget->setAttribute(Qt::WA_TranslucentBackground);
 
     setFocusPolicy(Qt::NoFocus);
     setMouseTracking(true);
@@ -43,7 +37,7 @@ NotifyWindow::NotifyWindow(QWidget *parent)
         setAcrylicEnabled(false); // fallback
     }
 
-    // fallback when power saving is on
+    // acrylic fallback when power saving is on (not working)
     SetBlurModeChangeCallback([this](bool inPowerSaving) {
         setAcrylicEnabled(!inPowerSaving);
     });
@@ -171,12 +165,15 @@ void NotifyWindow::setAlwaysShow(bool enabled)
 
 void NotifyWindow::setAcrylicEnabled(bool enabled)
 {
+    ///TODO: Set overlay's stylesheet here instead of centralwidget
     if (enabled) {
         // Acrylic 模式：透明背景，不干扰系统效果
-        ui->centralwidget->setStyleSheet("#centralwidget { border-radius: 8px; background: rgba(255,255,255,2); }");
+        // ui->centralwidget->setStyleSheet("#centralwidget { border-radius: 8px; background: rgba(255,255,255,2); }");
+        ui->overlay->setStyleSheet("#overlay { background: rgba(255,255,255,2); }");
     } else {
         // 回落模式：半透明灰色背景
-        ui->centralwidget->setStyleSheet("#centralwidget { border-radius: 8px; background: rgba(240,240,240,190); }");
+        // ui->centralwidget->setStyleSheet("#centralwidget { border-radius: 8px; background: rgba(240,240,240,190); }");
+        ui->overlay->setStyleSheet("#overlay { background: rgba(240,240,240,190); }")
     }
 }
 
@@ -287,11 +284,13 @@ void NotifyWindow::showEvent(QShowEvent *e)
     ui->lbName->setText(info.title.isEmpty() ? qtTrId("glob.info.unknown_title") : info.title);
     ui->lbAuthor->setText(info.artist.isEmpty() ? qtTrId("glob.info.unknown_artist") : info.artist);
     
+    // 更新缩略图
     if (!info.thumbnail.isNull()) {
         auto scaled = info.thumbnail.scaled(ui->lbImage->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
         ui->lbImage->setPixmap(scaled);
     }
     
+    // 更新进度条总时长
     if (info.duration > 0) {
         ui->progressBar->setRange(0, info.duration);
         ui->progressBar->setValue(info.position);
@@ -299,6 +298,13 @@ void NotifyWindow::showEvent(QShowEvent *e)
     } else {
         ui->progressBar->setEnabled(false);
     }
+
+    // 更新进度条位置
+    ui->progressBar->blockSignals(true);  // 防止触发 valueChanged 信号
+    ui->progressBar->setValue(info.position);
+    ui->progressBar->blockSignals(false);
+
+    // 更新时间标签
     updateTimeDisplay(info.position, info.duration);
     
     // 更新播放状态并根据状态决定是否启动定时器

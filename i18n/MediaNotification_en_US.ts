@@ -41,4 +41,17 @@
         <translation>No Image</translation>
     </message>
 </context>
+<context>
+    <name>QObject</name>
+    <message>
+        <location filename="../main.cpp" line="20"/>
+        <source>Already Running</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../main.cpp" line="21"/>
+        <source>MediaNotification is already running.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
 </TS>
