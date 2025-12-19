@@ -126,9 +126,6 @@ NotifyWindow::NotifyWindow(QWidget *parent)
         if (!isVisible()) {
             return;
         }
-        ui->progressBar->blockSignals(true);
-        ui->progressBar->setValue(info.position);
-        ui->progressBar->blockSignals(false);
         updateTimeDisplay(info.position, info.duration);
     });
 
@@ -175,7 +172,7 @@ void NotifyWindow::setAcrylicEnabled(bool enabled)
     } else {
         // 回落模式：半透明灰色背景
         // ui->centralwidget->setStyleSheet("#centralwidget { border-radius: 8px; background: rgba(240,240,240,190); }");
-        ui->overlay->setStyleSheet("#overlay { background: rgba(240,240,240,190); }")
+        ui->overlay->setStyleSheet("#overlay { background: rgba(240,240,240,190); }");
     }
 }
 
@@ -198,18 +195,7 @@ void NotifyWindow::onMediaInfoChanged(const MediaInfo &info)
         ui->lbImage->setText(qtTrId("glob.info.no_image"));
     }
     
-    // 更新进度条范围（如果有时长信息）
-    if (info.duration > 0) {
-        ui->progressBar->setRange(0, info.duration);
-        ui->progressBar->setValue(info.position);
-        ui->progressBar->setEnabled(true);
-    } else {
-        // 未知时长（直播流）- 显示为不确定模式
-        ui->progressBar->setRange(0, 0);
-        ui->progressBar->setEnabled(false);
-    }
-    
-    // 更新时间显示
+    // 更新时间显示（内部同步进度条范围和值）
     updateTimeDisplay(info.position, info.duration);
 
     // 重新显示时，若滚动定时器存在且处于停止状态，重启滚动
@@ -255,12 +241,7 @@ void NotifyWindow::onPositionChanged(qint64 position)
         return;
     }
     
-    // 更新进度条
-    ui->progressBar->blockSignals(true);  // 防止触发 valueChanged 信号
-    ui->progressBar->setValue(position);
-    ui->progressBar->blockSignals(false);
-    
-    // 更新时间显示
+    // 更新时间显示（内部同步进度条）
     updateTimeDisplay(position, m_mediaSession->currentMediaInfo().duration);
 }
 
@@ -292,21 +273,7 @@ void NotifyWindow::showEvent(QShowEvent *e)
         ui->lbImage->setPixmap(scaled);
     }
     
-    // 更新进度条总时长
-    if (info.duration > 0) {
-        ui->progressBar->setRange(0, info.duration);
-        ui->progressBar->setValue(info.position);
-        ui->progressBar->setEnabled(true);
-    } else {
-        ui->progressBar->setEnabled(false);
-    }
-
-    // 更新进度条位置
-    ui->progressBar->blockSignals(true);  // 防止触发 valueChanged 信号
-    ui->progressBar->setValue(info.position);
-    ui->progressBar->blockSignals(false);
-
-    // 更新时间标签
+    // 更新时间标签和进度条
     updateTimeDisplay(info.position, info.duration);
     
     // 更新播放状态并根据状态决定是否启动定时器
@@ -386,6 +353,18 @@ void NotifyWindow::startHideTimer()
 
 void NotifyWindow::updateTimeDisplay(qint64 position, qint64 duration)
 {
+    // 同步进度条范围与当前值，避免零散更新遗漏
+    ui->progressBar->blockSignals(true);
+    if (duration > 0) {
+        ui->progressBar->setRange(0, duration);
+        ui->progressBar->setEnabled(true);
+    } else {
+        ui->progressBar->setRange(0, 0);
+        ui->progressBar->setEnabled(false);
+    }
+    ui->progressBar->setValue(position);
+    ui->progressBar->blockSignals(false);
+
     auto formatTime = [](qint64 ms) -> QString {
         qint64 totalSeconds = ms / 1000;
         qint64 hours = totalSeconds / 3600;
