@@ -175,7 +175,7 @@ void NotifyWindow::setAcrylicEnabled(bool enabled)
     } else {
         // 回落模式：半透明灰色背景
         // ui->centralwidget->setStyleSheet("#centralwidget { border-radius: 8px; background: rgba(240,240,240,190); }");
-        ui->overlay->setStyleSheet("#overlay { background: rgba(240,240,240,190); }")
+        ui->overlay->setStyleSheet("#overlay { background: rgba(240,240,240,190); }");
     }
 }
 

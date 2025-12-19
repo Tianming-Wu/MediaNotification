@@ -26,7 +26,7 @@ set(TS_FILES
 set(PROJECT_SOURCES
     main.cpp
     notifywindow.h notifywindow.cpp notifywindow.ui
-    mediasession.h mediasession.cpp
+    mediasession.h mediasession.cpp mediasession_private.h
     resources.qrc appicon.rc
     ${TS_FILES}
     # app.manifest
