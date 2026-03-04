@@ -31,11 +31,13 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     setMouseTracking(true);
     // setFixedSize(600, 200);
 
+    bool acrylicSupport = false;
+
     // launch acrylic Effect
     if(!SetAcrylicEffect((HWND)this->winId(), EffectType_Acrylic, Corner_Round)) {
         qWarning() << "Failed to launch Acrylic Effect, fallback to default transparency" << GetLastError();
         setAcrylicEnabled(false); // fallback
-    }
+    } else acrylicSupport = true;
 
     // acrylic fallback when power saving is on (not working)
     SetBlurModeChangeCallback([this](bool inPowerSaving) {
@@ -87,6 +89,7 @@ NotifyWindow::NotifyWindow(QWidget *parent)
         }
     });
 
+
     // Initialize Tray Menu
     QAction *_temp_dsshowu_ = m_trayMenu->addAction(qtTrId("glob.tray_menu.dont_show_on_update"), this, [this](bool checked) {
         m_dontShowOnUpdate = checked;
@@ -101,6 +104,22 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     _temp_alwshow_->setChecked(settings.value("App/AlwaysShow", false).toBool());
     m_alwaysShow = _temp_alwshow_->isChecked();
 
+    if(acrylicSupport) {
+        /*QAction *_temp_restart_acrylic_ =*/ m_trayMenu->addAction(qtTrId("glob.tray_menu.restart_acrylic"), this, [this]() {
+            SetAcrylicEffect((HWND)this->winId(), EffectType_Acrylic, Corner_Round);
+        });
+
+        QAction *_temp_force_vfallb_ = m_trayMenu->addAction(qtTrId("glob.tray_menu.force_visual_fallback"), this, [this](bool checked) {
+            setAcrylicEnabled(!checked);
+            settings.setValue("App/ForceVisualFallback", checked);
+        });
+        _temp_force_vfallb_->setCheckable(true);
+        _temp_force_vfallb_->setChecked(settings.value("App/ForceVisualFallback", false).toBool());
+    }
+
+    m_trayMenu->addSeparator();
+
+    // exit action
     m_trayMenu->addAction(qtTrId("glob.tray_menu.exit"), this, &NotifyWindow::shutdown);
 
     m_trayIcon->setIcon(QIcon(":/ico/tray.png"));
@@ -108,6 +127,7 @@ NotifyWindow::NotifyWindow(QWidget *parent)
     m_trayIcon->setContextMenu(m_trayMenu);
 
     m_trayIcon->show();
+
 
     // Intialize Media Session
     if(!m_mediaSession->initialize()) {
